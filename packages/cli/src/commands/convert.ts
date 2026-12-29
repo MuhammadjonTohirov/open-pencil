@@ -1,4 +1,3 @@
-import { writeFile } from 'node:fs/promises'
 import { basename, extname, resolve } from 'node:path'
 
 import { defineCommand } from 'citty'
@@ -13,7 +12,7 @@ import {
   loadDocument,
   measureDocumentText,
   populateWholeDocument,
-  writeFigDocument
+  writeDesignDocument
 } from '#cli/headless'
 
 const io = new IORegistry(BUILTIN_IO_FORMATS)
@@ -44,8 +43,7 @@ export default defineCommand({
     format: {
       type: 'string',
       alias: 'f',
-      description: 'Output format: fig (default: fig)',
-      default: 'fig'
+      description: 'Output format: openpencil or fig (default: output extension, otherwise fig)'
     },
     'font-policy': {
       type: 'string',
@@ -55,7 +53,8 @@ export default defineCommand({
     }
   },
   async run({ args }) {
-    const format = args.format.toLowerCase()
+    const extension = args.output && extname(args.output).slice(1).toLowerCase()
+    const format = args.format?.toLowerCase() ?? (extension === 'openpencil' ? extension : 'fig')
     const writableFormats = writableFormatIds()
     if (!writableFormats.includes(format)) {
       printError(`Invalid format "${args.format}". Use ${writableFormats.join(', ')}.`)
@@ -81,8 +80,13 @@ export default defineCommand({
       )
     }
     const output = args.output ? resolve(args.output) : defaultOutput(file, format)
-    if (format === 'fig') await writeFigDocument(graph, output)
-    else await writeFile(output, (await io.writeDocument(format, graph)).data as Uint8Array)
+    if (
+      (format === 'openpencil' && !output.toLowerCase().endsWith('.openpencil')) ||
+      (format === 'fig' && output.toLowerCase().endsWith('.openpencil'))
+    ) {
+      throw new Error('The output filename must match the selected document format')
+    }
+    await writeDesignDocument(graph, output)
     console.log(ok(`Converted ${file} → ${output}`))
   }
 })

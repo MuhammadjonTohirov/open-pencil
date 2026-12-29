@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { automationHTTPURL } from '@/app/automation/mcp/health'
 import { promiseTimeout } from '@vueuse/core'
 import { computed, onMounted, ref } from 'vue'
 
@@ -6,7 +7,6 @@ import {
   ACP_AGENTS,
   acpAgentFor,
   AI_PROVIDERS,
-  AUTOMATION_HTTP_PORT,
   IS_TAURI,
   type AIProviderID,
   providerKind
@@ -26,7 +26,7 @@ const mcpAvailable = ref(false)
 async function checkMCPHealth(retries = 3, delayMs = 1000) {
   for (let i = 0; i < retries; i++) {
     try {
-      const res = await fetch(`http://127.0.0.1:${AUTOMATION_HTTP_PORT}/health`, {
+      const res = await fetch(`${automationHTTPURL()}/health`, {
         signal: AbortSignal.timeout(DEADLINE_MS.probe)
       })
       if (res.ok) {

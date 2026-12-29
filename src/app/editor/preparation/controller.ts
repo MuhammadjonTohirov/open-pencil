@@ -3,6 +3,7 @@ import { TimeoutError } from 'es-toolkit/error'
 import { watch, type Ref } from 'vue'
 
 import type { Editor, RenderVersions } from '@open-pencil/core'
+import { createDeferred } from '@open-pencil/std/async'
 
 import type { EditorPreparationEventEmitter } from '@/app/editor/preparation/events'
 import type {
@@ -44,6 +45,8 @@ export interface EditorPreparationControllerOptions {
 }
 
 export interface EditorPreparationController {
+  /** Page navigation waits for the open that owns this tab to finish or be cancelled. */
+  pendingDocument(): Promise<boolean> | undefined
   begin(options: BeginEditorPreparation): EditorPreparationHandle
   /** A frame of these versions is fully shown; `render:presented` reports it from canvases. */
   acknowledgePresentation(versions: RenderVersions): void
@@ -73,6 +76,7 @@ export function createEditorPreparationController(
   options: EditorPreparationControllerOptions = {}
 ): EditorPreparationController {
   const presentationTimeoutMs = options.presentationTimeoutMs ?? PRESENTATION_TIMEOUT_MS
+  let documentReady: Promise<boolean> | undefined
   let nextId = 0
   let activeAbort: AbortController | null = null
   let activeCancel: ((reason: EditorPreparationCancelReason) => void) | null = null
@@ -145,12 +149,16 @@ export function createEditorPreparationController(
   const stopProgress = options.editor?.onEditorEvent('render:progressed', acknowledgeProgress)
 
   return {
+    pendingDocument: () => documentReady,
     begin(options) {
       activeCancel?.('superseded')
       const abort = new AbortController()
       activeAbort = abort
       const id = ++nextId
       const kind = options.kind
+      const ready =
+        kind === 'page-switch' || kind === 'font-retry' ? undefined : createDeferred<boolean>()
+      documentReady = ready?.promise
       state.preparation = {
         id,
         kind,
@@ -162,7 +170,9 @@ export function createEditorPreparationController(
       }
       events?.emit('preparation:started', state.preparation)
 
-      const clear = () => {
+      const clear = (canNavigate: boolean) => {
+        documentReady = undefined
+        ready?.resolve(canNavigate)
         settle(id, null)
         if (isActive(id)) state.preparation = null
         if (activeAbort === abort) activeAbort = null
@@ -172,7 +182,7 @@ export function createEditorPreparationController(
       const cancel = (reason: EditorPreparationCancelReason = 'user') => {
         if (!isActive(id)) return
         abort.abort()
-        clear()
+        clear(false)
         events?.emit('preparation:finished', { id, kind, status: 'cancelled', reason })
       }
       activeCancel = cancel
@@ -206,13 +216,13 @@ export function createEditorPreparationController(
         },
         complete() {
           if (!isActive(id)) return
-          clear()
+          clear(true)
           events?.emit('preparation:finished', { id, kind, status: 'completed' })
         },
         fail(failure) {
           if (!isActive(id)) return
           const event: EditorPreparationFailure = { id, kind, ...failure }
-          clear()
+          clear(failure.code === 'render-failed')
           events?.emit('preparation:failed', event)
         },
         cancel

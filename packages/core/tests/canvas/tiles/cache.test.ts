@@ -65,6 +65,23 @@ describe('tile image cache', () => {
     cache.clear()
   })
 
+  test('keeps the old raster through an image upgrade, then drops it immediately on edit', () => {
+    const cache = new TileImageCache()
+    const original = tile(0)
+    const bounds = { minX: 0, minY: 0, maxX: 128, maxY: 128 }
+    cache.install(original, 1)
+    cache.invalidateBounds('page', bounds, 1, true)
+    cache.advanceGeneration('page', 2)
+    cache.invalidateBounds('page', { ...bounds, minX: 600, maxX: 700 }, 2)
+    expect(cache.get(original.key)?.contentGeneration).toBeNull()
+    expect(cache.get(original.key)?.image).toBe(original.image)
+    expect(original.image?.delete).not.toHaveBeenCalled()
+
+    cache.invalidateBounds('page', bounds, 2)
+    expect(cache.get(original.key)).toBeNull()
+    expect(original.image?.delete).toHaveBeenCalledTimes(1)
+  })
+
   test('evicts least recently used tiles within its byte budget', () => {
     const bytes = 256 * 256 * 4
     const cache = new TileImageCache(bytes * 2)
@@ -98,7 +115,7 @@ describe('tile fallback lookup', () => {
       { pageId: 'page', level: 2, x: 1, y: 1 },
       cache.fallbackLevels('page', 2)
     )
-    expect(fallback?.map((entry) => entry.key.level)).toEqual([1])
+    expect(fallback?.tiles.map((entry) => entry.key.level)).toEqual([1])
 
     // Without the level-1 tile, the coarser level-0.5 tile still spans the area.
     cache.invalidateBounds('page', { minX: 0, minY: 0, maxX: 256, maxY: 256 }, 2)
@@ -109,7 +126,7 @@ describe('tile fallback lookup', () => {
     expect(
       cache
         .findFallback({ pageId: 'page', level: 2, x: 1, y: 1 }, cache.fallbackLevels('page', 2))
-        ?.map((entry) => entry.key.level)
+        ?.tiles.map((entry) => entry.key.level)
     ).toEqual([0.5])
   })
 
@@ -120,14 +137,14 @@ describe('tile fallback lookup', () => {
     expect(
       cache
         .findFallback({ pageId: 'page', level: 1, x: 0, y: 0 }, cache.fallbackLevels('page', 1))
-        ?.map((entry) => entry.key.x)
+        ?.tiles.map((entry) => entry.key.x)
     ).toEqual([0])
     // A coarser level covering everything is drawn first, the partial finer one over it.
     cache.install(tileAt(0.25, 0, 0), 1)
     expect(
       cache
         .findFallback({ pageId: 'page', level: 1, x: 0, y: 0 }, cache.fallbackLevels('page', 1))
-        ?.map((entry) => entry.key.level)
+        ?.tiles.map((entry) => entry.key.level)
     ).toEqual([0.25, 2])
     cache.invalidateBounds('page', { minX: 0, minY: 0, maxX: 1024, maxY: 1024 }, 2)
     cache.install(tileAt(2, 0, 0), 2)
@@ -140,7 +157,7 @@ describe('tile fallback lookup', () => {
       { pageId: 'page', level: 1, x: 0, y: 0 },
       cache.fallbackLevels('page', 1)
     )
-    expect(fallback?.map((entry) => entry.key.level)).toEqual([2, 2, 2, 2])
+    expect(fallback?.tiles.map((entry) => entry.key.level)).toEqual([2, 2, 2, 2])
   })
 
   test('passes over partial levels to the nearest one that covers the whole area', () => {
@@ -154,13 +171,13 @@ describe('tile fallback lookup', () => {
       { pageId: 'page', level: 1, x: 0, y: 0 },
       cache.fallbackLevels('page', 1)
     )
-    // The complete level draws first; the two nearest partial levels layer over it, nearest last.
-    expect(fallback?.map((entry) => entry.key.level)).toEqual([0.125, 4, 2])
+    // The complete level draws first. Level 2 already covers everything the finer partial tile contributes.
+    expect(fallback?.tiles.map((entry) => entry.key.level)).toEqual([0.125, 2])
   })
 
   test('counts evictions of the levels it is asked to watch', () => {
     const cache = new TileImageCache(3 * 256 * 256 * 4)
-    cache.watchLevels(new Set([1]))
+    cache.watchLevels('page', new Set([1]))
     cache.install(tileAt(1, 0, 0), 1)
     cache.install(tileAt(2, 0, 0), 1)
     cache.install(tileAt(2, 1, 0), 1)

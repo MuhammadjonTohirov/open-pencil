@@ -1,3 +1,5 @@
+import { shallowReactive } from 'vue'
+
 import type { DocumentSourceIdentity } from '@/app/document/io/types'
 import type { EditorStore } from '@/app/editor/session'
 import { fileIdentitiesMatch, hasFileIdentity } from '@/app/tabs/open/identity'
@@ -9,7 +11,7 @@ type PendingOpen = {
 }
 
 export function createFileOpenCoordinator() {
-  const pending: PendingOpen[] = []
+  const pending = shallowReactive<PendingOpen[]>([])
   let decisionTail = Promise.resolve()
 
   async function decide<T>(operation: () => Promise<T>): Promise<T> {
@@ -43,5 +45,7 @@ export function createFileOpenCoordinator() {
     if (index !== -1) pending.splice(index, 1)
   }
 
-  return { add, decide, findPending, remove }
+  const pathFor = (store: EditorStore) =>
+    pending.find((entry) => entry.store === store)?.identity.path ?? null
+  return { add, decide, findPending, pathFor, remove }
 }

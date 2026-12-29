@@ -1,6 +1,7 @@
 import type { GeometryPath, VectorNetwork } from '@open-pencil/scene-graph'
 import type { PathSink } from '@open-pencil/scene-graph/paths'
 import { addOpenSegmentsToPath, addRegionToPath } from '@open-pencil/scene-graph/paths'
+import { roundedVectorNetwork } from '@open-pencil/scene-graph/vector-network'
 
 const CMD_CLOSE = 0
 const CMD_MOVE_TO = 1
@@ -49,7 +50,7 @@ export function regenerateFillGeometry(
   existing: GeometryPath[]
 ): GeometryPath[] {
   if (existing.length === 0) return existing
-  const { vertices, segments, regions } = network
+  const { vertices, segments, regions } = network.regions.length > 0 ? roundedVectorNetwork(network) : network
   if (regions.length > 0) {
     return regions.map((region) => {
       const builder = new GeometryBlobBuilder()

@@ -20,6 +20,7 @@ import type { RPCCommand } from './types'
 import { tokensCommand, variablesCommand } from './variables-command'
 
 export type AutomationDocumentSummary = {
+  chat?: boolean
   id: string
   name: string
   path?: string

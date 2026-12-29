@@ -146,11 +146,11 @@ export async function exportFigFile(
   return readStreamBytes(await exportFigFileStream(sourceGraph, options))
 }
 
-async function writeFigFile(
+export async function encodeFigDocument(
   sourceGraph: SceneGraph,
   runtime: FigNodeChangeExportRuntime,
   options: FigFileExtrasOptions
-): Promise<ReadableStream<Uint8Array>> {
+) {
   await initCodec()
   populateFigInternalPages(sourceGraph)
   // The export reads the document itself and writes nothing to it. Only pages still in the
@@ -215,6 +215,19 @@ async function writeFigFile(
 
   const imageNames = nameImagesForFigma(nodeChanges, graph.images)
   const kiwiData = compiled.encodeMessage(msg)
+  return { graph, imageNames, schemaDeflated, kiwiData }
+}
+
+async function writeFigFile(
+  sourceGraph: SceneGraph,
+  runtime: FigNodeChangeExportRuntime,
+  options: FigFileExtrasOptions
+): Promise<ReadableStream<Uint8Array>> {
+  const { graph, imageNames, schemaDeflated, kiwiData } = await encodeFigDocument(
+    sourceGraph,
+    runtime,
+    options
+  )
   const extras = await figFileExtras(graph, imageNames, options)
 
   const canvasFig = await compressFigCanvas({

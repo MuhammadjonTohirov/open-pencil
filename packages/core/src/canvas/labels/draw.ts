@@ -7,7 +7,7 @@ import { shownStatusState } from '@open-pencil/scene-graph/statuses'
 import type { RenderOverlays, SkiaRenderer } from '#core/canvas/renderer/skia'
 import { SECTION_TITLE_RADIUS } from '#core/constants'
 
-import { labelLayout, labelViewport, type LabelLayout } from './layout'
+import { labelLayout, labelViewport, showsCanvasTitle, type LabelLayout } from './layout'
 import {
   drawSectionStatus,
   drawStatusDot,
@@ -143,6 +143,18 @@ export function drawComponentLabels(
   const compColor = r.compColor()
 
   for (const { node, inside } of components) {
+    const screenWidth = node.width * r.zoom
+    if (
+      !showsCanvasTitle(
+        'component',
+        screenWidth,
+        r.compactCanvasTitles,
+        r.canvasTitleSelection?.has(node.id) || r.canvasTitleHover === node.id
+      )
+    ) {
+      r.hiddenCanvasTitles++
+      continue
+    }
     const transform = labelTransform(node, graph, overlays?.rotationPreview)
     const room = shownStatusState(graph, node) ? TITLE_STATUS_ROOM : 0
     const layout = labelLayout('component', node.width * r.zoom - room, inside)
@@ -239,9 +251,14 @@ export function drawFrameTitles(
     if (node.id === overlays?.renamingLabelId) continue
     const transform = frameLabelPlacement(node, graph, overlays?.rotationPreview)
     const room = shownStatusState(graph, node) ? TITLE_STATUS_ROOM : 0
-    const layout = labelLayout('frame', transform.width * r.zoom - room)
-    if (!layout) continue
+    const screenWidth = transform.width * r.zoom
     const highlighted = selectedIds.has(node.id) || overlays?.hoveredNodeId === node.id
+    if (!showsCanvasTitle('frame', screenWidth, r.compactCanvasTitles, highlighted)) {
+      r.hiddenCanvasTitles++
+      continue
+    }
+    const layout = labelLayout('frame', screenWidth - room)
+    if (!layout) continue
     canvas.save()
     const matrix = labelScreenMatrix(transform, r)
     canvas.concat(matrix)

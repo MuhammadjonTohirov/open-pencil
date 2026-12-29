@@ -25,6 +25,7 @@ export type CanvasMenuLabels = {
   pasteHere: string
   pasteToReplace: string
   pasteAsLayers: string
+  plugins: string
   removeGuide: string
   toggleUI: string
   hideComments: string
@@ -52,6 +53,7 @@ export type CanvasMenuState = {
 
 export type CanvasMenuSources = {
   editor: Editor
+  openPlugins: () => void
   actions: CanvasMenuActions
   commandMenuItem: CommandMenuItem
   /** The layer commands, from the menu model shared with the layers panel. */
@@ -195,15 +197,21 @@ export function buildCanvasMenu(state: CanvasMenuState, sources: CanvasMenuSourc
     ]
   }
   const entries: MenuEntry[] = [...clipboardEntries(state, sources), ...sources.layerEntries]
-  if (!state.hasSelection) return entries
-  if (state.canVectorizeImage) {
+  if (state.hasSelection && state.canVectorizeImage) {
     entries.push(separator, {
       label: sources.labels.convertToVector,
       testId: CANVAS_VECTORIZE_TEST_ID,
       action: runAsync(sources.actions.vectorizeImage)
     })
   }
-  return [...entries, separator, copyPasteAsEntry(sources)]
+  if (state.hasSelection) entries.push(separator, copyPasteAsEntry(sources))
+  if (target)
+    entries.push(separator, {
+      label: sources.labels.plugins,
+      testId: 'context-plugins',
+      action: sources.openPlugins
+    })
+  return entries
 }
 
 export function useCanvasContextMenu(

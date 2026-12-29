@@ -16,7 +16,7 @@ export interface RecoverySnapshotInput {
   id: string
   sessionId: string
   documentName: string
-  figBytes: Uint8Array
+  figBytes: Uint8Array | Blob
   /** The PNG its Home card shows; a write without one leaves the copy without a cover. */
   cover?: Uint8Array | null
 }

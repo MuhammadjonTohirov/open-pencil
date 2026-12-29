@@ -8,18 +8,21 @@ export function createClipboardFontActions(ctx: EditorContext) {
    * resolves to the faces that could not load.
    */
   async function loadFontsForNodes(nodeIds: string[]) {
+    const graph = ctx.graph
     try {
-      const status = await prepareGraphFonts(ctx.graph, nodeIds, {
+      const status = await prepareGraphFonts(graph, nodeIds, {
         loadFont: ctx.loadFont,
         hide: true
       })
-      computeAllLayouts(ctx.graph, ctx.state.currentPageId)
+      if (ctx.graph === graph) computeAllLayouts(graph, ctx.state.currentPageId)
       return status.issues
         .filter((issue) => issue.status === 'unresolved')
         .map((issue) => [issue.family, issue.style] as [string, string])
     } finally {
-      ctx.getRenderer()?.invalidateAllPictures()
-      ctx.requestRender()
+      if (ctx.graph === graph) {
+        for (const renderer of ctx.getRenderers()) renderer.invalidateNodesForFonts(graph, nodeIds)
+        ctx.requestRender()
+      }
     }
   }
 

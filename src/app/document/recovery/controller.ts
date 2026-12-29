@@ -1,17 +1,18 @@
 import { watchDebounced } from '@vueuse/core'
-import { watch, type WatchHandle } from 'vue'
+import { shallowRef, watch, type WatchHandle } from 'vue'
 
 import { recoverySessionId } from '@/app/document/recovery/session'
 import { getRecoveryStore } from '@/app/document/recovery/store'
-import type { RecoveryStore } from '@/app/document/recovery/types'
+import type { RecoverySnapshotInput, RecoveryStore } from '@/app/document/recovery/types'
 import { createCanvasId } from '@/app/storage/id'
 
 interface DocumentRecoveryOptions {
   state: { documentName: string }
   /** The document's content revision; rendering and layout do not advance it. */
   version: () => number
-  buildFigFile: () => Promise<Uint8Array> | Uint8Array
+  buildFigFile: () => Promise<RecoverySnapshotInput['figBytes']> | Uint8Array
   /** The copy's Home card cover, drawn with the document as `buildFigFile` writes it. */
+  waitForSave?: () => Promise<void>
   buildCover?: () => Uint8Array | null
   /**
    * Whether autosave writes the document's edits to its own source, which then keeps them; a file
@@ -26,7 +27,7 @@ interface DocumentRecoveryOptions {
 export interface DocumentRecoveryController {
   getRecoveryId(): string
   adoptRecoverySnapshot(id: string): Promise<void>
-  persistNow(): Promise<void>
+  persistNow(includeAutosaved?: boolean): Promise<void>
   markProtectedVersion(version: number): Promise<void>
   discardRecovery(): Promise<void>
   disposeRecovery(): void
@@ -37,12 +38,13 @@ export function createDocumentRecovery({
   version: currentVersion,
   buildFigFile,
   buildCover,
+  waitForSave,
   autosaves,
   isEnabled = () => true,
   store = getRecoveryStore(),
   recoveryId = createCanvasId()
 }: DocumentRecoveryOptions): DocumentRecoveryController {
-  let id = recoveryId
+  const id = shallowRef(recoveryId)
   let protectedVersion = currentVersion()
   let persistedVersion: number | null = null
   let requestedVersion = protectedVersion
@@ -61,15 +63,16 @@ export function createDocumentRecovery({
     }
   }
 
-  async function runWrites(generation: number): Promise<void> {
+  async function runWrites(generation: number, includeAutosaved: boolean): Promise<void> {
     if (disposed || generation !== lifecycleGeneration || !isEnabled()) return
-    if (autosaves() || requestedVersion === protectedVersion) return
+    if ((!includeAutosaved && autosaves()) || requestedVersion === protectedVersion) return
     const version = requestedVersion
     const cover = drawCover()
     const bytes = await buildFigFile()
-    if (generation !== lifecycleGeneration || autosaves() || !isEnabled()) return
+    if (generation !== lifecycleGeneration || (!includeAutosaved && autosaves()) || !isEnabled())
+      return
     await store.write({
-      id,
+      id: id.value,
       sessionId: recoverySessionId,
       documentName: state.documentName,
       figBytes: bytes,
@@ -78,17 +81,18 @@ export function createDocumentRecovery({
     persistedVersion = version
     if (generation !== lifecycleGeneration) return
     protectedVersion = version
-    if (requestedVersion !== version) await runWrites(generation)
+    if (requestedVersion !== version) await runWrites(generation, includeAutosaved)
   }
 
-  async function persistNow(): Promise<void> {
+  async function persistNow(includeAutosaved = false): Promise<void> {
+    if (waitForSave) await waitForSave()
     await cleanup
-    if (disposed || autosaves() || !isEnabled()) return
+    if (disposed || (!includeAutosaved && autosaves()) || !isEnabled()) return
     requestedVersion = currentVersion()
     if (requestedVersion === protectedVersion) return
     if (!writing) {
       const generation = lifecycleGeneration
-      writing = runWrites(generation).finally(() => {
+      writing = runWrites(generation, includeAutosaved).finally(() => {
         writing = null
       })
     }
@@ -120,7 +124,7 @@ export function createDocumentRecovery({
       }
       lifecycleGeneration++
       const cleanupGeneration = lifecycleGeneration
-      const snapshotId = id
+      const snapshotId = id.value
       requestedVersion = currentVersion()
       protectedVersion = currentVersion()
       const activeWrite = writing
@@ -142,11 +146,11 @@ export function createDocumentRecovery({
   }
 
   return {
-    getRecoveryId: () => id,
+    getRecoveryId: () => id.value,
     async adoptRecoverySnapshot(nextId) {
-      const previousId = id
+      const previousId = id.value
       await invalidateActiveWrite()
-      id = nextId
+      id.value = nextId
       // The adopted snapshot holds the document as it is now.
       const version = currentVersion()
       protectedVersion = version
@@ -161,7 +165,7 @@ export function createDocumentRecovery({
       protectedVersion = version
       requestedVersion = currentVersion()
       if (persistedVersion == null || persistedVersion <= version) {
-        await store.remove(id)
+        await store.remove(id.value)
         persistedVersion = null
       }
     },
@@ -170,7 +174,7 @@ export function createDocumentRecovery({
       protectedVersion = currentVersion()
       persistedVersion = null
       requestedVersion = currentVersion()
-      await store.remove(id)
+      await store.remove(id.value)
     },
     disposeRecovery() {
       disposed = true

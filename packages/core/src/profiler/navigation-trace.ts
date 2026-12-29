@@ -1,5 +1,8 @@
 export type NavigationTraceEventName =
+  | 'gesture:change'
+  | 'gesture:flush'
   | 'wheel:received'
+  | 'wheel:flush-start'
   | 'wheel:flush'
   | 'viewport:changed'
   | 'render:requested'
@@ -35,7 +38,12 @@ export interface RecordedWheelSample {
 
 export type NavigationTraceListener = (event: NavigationTraceEvent) => void
 
-const listeners = new Set<NavigationTraceListener>()
+const listeners = new Map<NavigationTraceListener, boolean>()
+let markedListeners = 0
+
+export function navigationTraceEnabled(): boolean {
+  return listeners.size > 0
+}
 
 function timestamp(): number {
   return typeof performance === 'undefined' ? 0 : performance.now()
@@ -47,13 +55,20 @@ export function emitNavigationTrace(
 ): void {
   if (listeners.size === 0) return
   const event = { name, timestamp: timestamp(), detail }
-  if (typeof performance !== 'undefined') {
+  if (markedListeners > 0 && typeof performance !== 'undefined') {
     performance.mark(`openpencil:${name}`, { detail })
   }
-  for (const listener of listeners) listener(event)
+  for (const listener of listeners.keys()) listener(event)
 }
 
-export function subscribeNavigationTrace(listener: NavigationTraceListener): () => void {
-  listeners.add(listener)
-  return () => listeners.delete(listener)
+export function subscribeNavigationTrace(
+  listener: NavigationTraceListener,
+  { marks = true }: { marks?: boolean } = {}
+): () => void {
+  const subscription: NavigationTraceListener = (event) => listener(event)
+  listeners.set(subscription, marks)
+  if (marks) markedListeners++
+  return () => {
+    if (listeners.delete(subscription) && marks) markedListeners--
+  }
 }

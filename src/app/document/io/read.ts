@@ -9,6 +9,8 @@ import { describeDiagnosticError, recordDocumentFailure } from '@/app/diagnostic
 import { viewDiagnosticsAction } from '@/app/diagnostics/view'
 import { readFigDocument } from '@/app/document/io/fig'
 import { applyImportedDocument } from '@/app/document/io/imported-document'
+import { isOpenPencilName } from '@/app/document/io/names'
+import { readNativeDocument } from '@/app/document/io/openpencil'
 import { readReloadSource } from '@/app/document/io/reload-source'
 import { captureReloadState, restoreReloadState } from '@/app/document/io/reload-state'
 import type { NamedDocumentState, OpenFileOptions } from '@/app/document/io/state'
@@ -40,14 +42,17 @@ export function createOpenActions({
       load.update({ phase: 'reading', detail: file.name })
       await nextFrame()
       load.update({ phase: 'decoding', detail: file.name })
-      const imported = await readFigDocument(file, load.signal)
+      const native = isOpenPencilName(file.name)
+      const imported = native
+        ? await readNativeDocument(file, handle ?? path, load.signal)
+        : await readFigDocument(file, load.signal)
       await nextFrame()
       load.update({ phase: 'materializing', detail: file.name })
       await applyImportedDocument(editor, imported, load)
       // Into a reused tab too, the document opens with the panels its kind starts with.
       state.showUI = resolveEditorProfile(editor.state).panelsOpen
       state.documentName = filename(file.name) ?? file.name
-      setDocumentSource(file.name, 'fig', handle, path)
+      setDocumentSource(file.name, native ? 'openpencil' : 'fig', handle, path)
       await fitCurrentPageToViewport()
       load.update({ phase: 'preparing-render', detail: state.documentName })
       editor.requestRender()
@@ -70,11 +75,11 @@ export function createOpenActions({
       })
       recordDocumentFailure({
         operation: 'open',
-        format: 'fig',
+        format: isOpenPencilName(file.name) ? 'openpencil' : 'fig',
         ...diagnostic,
         retryable: diagnostic.retryable
       })
-      console.error('Failed to open .fig file:', e)
+      console.error('Failed to open document', e)
       toast.error(
         notificationMessages.get().openFileFailed({
           name: file.name,
@@ -167,7 +172,9 @@ export function createReloadActions({
       })
       recordDocumentFailure({
         operation: 'open',
-        format: 'fig',
+        format: isOpenPencilName(getFilePath() ?? getFileHandle()?.name ?? '')
+          ? 'openpencil'
+          : 'fig',
         ...diagnostic,
         retryable: diagnostic.retryable
       })

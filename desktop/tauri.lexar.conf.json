@@ -1,0 +1,35 @@
+{
+  "productName": "OpenPencil",
+  "identifier": "net.dannote.open-pencil.diagnostics-test",
+  "build": {
+    "beforeBuildCommand": "bun run generate:icons --target desktop && bun run generate:tauri-menu && bun x vite build"
+  },
+  "bundle": {
+    "macOS": {
+      "signingIdentity": "-"
+    },
+    "createUpdaterArtifacts": false,
+    "fileAssociations": [
+      {
+        "ext": ["openpencil"],
+        "name": "OpenPencil Document",
+        "description": "OpenPencil editable document",
+        "role": "Editor",
+        "mimeType": "application/x-openpencil",
+        "rank": "Owner"
+      }
+    ]
+  },
+  "plugins": {
+    "deep-link": {
+      "desktop": {
+        "schemes": [
+          "openpencil-diagnostics-test"
+        ]
+      }
+    },
+    "updater": {
+      "endpoints": []
+    }
+  }
+}

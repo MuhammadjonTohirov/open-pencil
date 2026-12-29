@@ -21,7 +21,7 @@ export async function discardRecoverySnapshot(id: string): Promise<void> {
  * Opens a recovery copy in a tab, which takes it over: it becomes that tab's recovery copy, and
  * this window's, so no other window offers it while it is open here.
  */
-export async function restoreRecoverySnapshot(id: string): Promise<void> {
+export async function restoreRecoverySnapshot(id: string, resumePageId?: string) {
   const snapshot = await getRecoveryStore().read(id)
   if (!snapshot) throw new Error('Recovery snapshot is no longer available')
 
@@ -34,7 +34,7 @@ export async function restoreRecoverySnapshot(id: string): Promise<void> {
   let succeeded = false
   try {
     load.update({ phase: 'reading', detail: snapshot.documentName })
-    const file = figFile(new Uint8Array(snapshot.figBytes), snapshot.documentName)
+    const file = figFile(snapshot.figBytes, snapshot.documentName)
     load.update({ phase: 'decoding', detail: snapshot.documentName })
     const imported = await readFigDocument(file, load.signal)
 
@@ -47,9 +47,11 @@ export async function restoreRecoverySnapshot(id: string): Promise<void> {
         // The copy is this window's now, so no other window lists it while it is open here.
         await getRecoveryStore().claim(id, recoverySessionId)
       },
-      load
+      load,
+      resumePageId
     )
     succeeded = true
+    return store
   } catch (error) {
     failPreparation(load, 'decode-failed', error)
     await releaseOpeningTab(opening, { keepRecovery: true })

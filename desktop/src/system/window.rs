@@ -13,6 +13,11 @@ pub fn show_main_window<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
 /// copies kept (#1977). Tauri's default handler does nothing when it finds its window table
 /// borrowed; this hook is handed the webview itself.
 pub fn reload_after_page_process_ended<R: tauri::Runtime>(webview: &tauri::Webview<R>) {
+    if webview.label() == "main" {
+        webview
+            .state::<super::crash::EditorProcessTermination>()
+            .record();
+    }
     eprintln!(
         "[webview] the page process of {} ended; reloading",
         webview.label()

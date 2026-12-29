@@ -107,7 +107,7 @@ export async function saveCopyAndReopenFallbackText(page: Page) {
     const store = window.openPencil?.getStore?.()
     if (!store) throw new Error('Editor unavailable')
     let saved: Uint8Array | undefined
-    await store.saveFigFileCopy(async (bytes) => {
+    await store.saveDocumentCopy(async (bytes) => {
       saved = bytes
     })
     if (!saved) throw new Error('Save did not produce a file')

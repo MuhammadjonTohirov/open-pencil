@@ -12,6 +12,7 @@ import {
   defineAppDatabase,
   connectAppDatabase,
   readStoredBinary,
+  storedBinary,
   type StoredBinary
 } from '@/app/storage/idb'
 
@@ -71,18 +72,19 @@ export function createIdbRecoveryStore(): RecoveryStore {
     async write(input: RecoverySnapshotInput) {
       const db = await database.open()
       const storeBinary = await binaryStorage()
+      const fig = await storedBinary(input.figBytes)
       const transaction = db.transaction(['meta', 'fig', 'cover'], 'readwrite')
       const metadata: RecoverySnapshotMeta = {
         id: input.id,
         sessionId: input.sessionId,
         documentName: input.documentName || 'Untitled',
         updatedAt: new Date().toISOString(),
-        byteLength: input.figBytes.byteLength,
+        byteLength: fig instanceof Blob ? fig.size : fig.byteLength,
         formatVersion: 1
       }
       await Promise.all([
         transaction.objectStore('meta').put(metadata),
-        transaction.objectStore('fig').put(storeBinary(input.figBytes), input.id),
+        transaction.objectStore('fig').put(fig, input.id),
         input.cover
           ? transaction.objectStore('cover').put(storeBinary(input.cover), input.id)
           : transaction.objectStore('cover').delete(input.id),

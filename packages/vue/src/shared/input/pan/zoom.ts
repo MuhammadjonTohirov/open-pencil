@@ -1,11 +1,13 @@
 import { useEventListener } from '@vueuse/core'
-import type { Ref } from 'vue'
+import { onScopeDispose, type Ref } from 'vue'
 
 import type { Editor } from '@open-pencil/core'
 
 import { setupSafariGestureZoom } from '#vue/shared/input/gesture'
 import type { DragState } from '#vue/shared/input/types'
 import { setupWheelPanZoom } from '#vue/shared/input/wheel'
+
+const NAVIGATION_SETTLE_DELAY_MS = 120
 
 export function setupPanZoom(
   canvasRef: Ref<HTMLCanvasElement | null>,
@@ -16,6 +18,32 @@ export function setupPanZoom(
   onMouseUp: () => void,
   zoomSpeed: () => number = () => 1
 ) {
+  let settleTimer: ReturnType<typeof setTimeout> | null = null
+  let activeNavigation: Editor['state']['navigation'] | null = null
+
+  function finishNavigation() {
+    if (editor.state.navigation === activeNavigation) {
+      editor.setNavigationPhase('idle')
+      editor.requestRepaint()
+    }
+    activeNavigation = null
+  }
+
+  function trackNavigation(phase: 'pan' | 'zoom') {
+    editor.setNavigationPhase(phase, performance.now())
+    activeNavigation = editor.state.navigation
+    if (settleTimer !== null) clearTimeout(settleTimer)
+    settleTimer = setTimeout(() => {
+      settleTimer = null
+      finishNavigation()
+    }, NAVIGATION_SETTLE_DELAY_MS)
+  }
+
+  onScopeDispose(() => {
+    if (settleTimer !== null) clearTimeout(settleTimer)
+    finishNavigation()
+  })
+
   let activeTouches: Touch[] = []
   let pinchStartDist = 0
   let pinchStartZoom = 0
@@ -144,11 +172,11 @@ export function setupPanZoom(
     }
   }
 
-  setupWheelPanZoom(canvasRef, editor, zoomSpeed)
+  setupWheelPanZoom(canvasRef, editor, zoomSpeed, trackNavigation)
   useEventListener(canvasRef, 'touchstart', onTouchStart, { passive: false })
   useEventListener(canvasRef, 'touchmove', onTouchMove, { passive: false })
   useEventListener(canvasRef, 'touchend', onTouchEnd, { passive: false })
   useEventListener(canvasRef, 'touchcancel', onTouchEnd, { passive: false })
 
-  setupSafariGestureZoom(canvasRef, editor, zoomSpeed)
+  setupSafariGestureZoom(canvasRef, editor, zoomSpeed, () => trackNavigation('zoom'))
 }

@@ -4,6 +4,7 @@ import { fromUint8Array, toUint8Array } from 'js-base64'
 
 import {
   computeImageHash,
+  computeImageHashAsync,
   coverImageTransform,
   imageDataURL,
   imageHeader,
@@ -15,6 +16,13 @@ import {
 } from '@open-pencil/scene-graph/images'
 
 describe('computeImageHash', () => {
+  test('hashes just the image view when preparing a save asynchronously', async () => {
+    const image = new TextEncoder().encode('xabcx').subarray(1, 4)
+    const hash = await computeImageHashAsync(image)
+    expect(hash).toBe('a9993e364706816aba3e25717850c26c9cd0d89d')
+    expect(computeImageHash(image)).toBe(hash)
+  })
+
   test('names bytes by their SHA-1, as Figma names images', () => {
     expect(computeImageHash(new TextEncoder().encode('abc'))).toBe(
       'a9993e364706816aba3e25717850c26c9cd0d89d'

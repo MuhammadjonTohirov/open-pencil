@@ -22,6 +22,7 @@ export const FILE_MENU: AppMenuGroupSchema = {
     { type: 'separator' },
     { id: 'save', feature: 'document', label: 'Save', shortcut: 'Mod+S' },
     { id: 'save-as', feature: 'document', label: 'Save As…', shortcut: 'Mod+Shift+S' },
+    { id: 'export-document-fig', feature: 'document', label: 'Export Document to Figma…' },
     { id: 'save-to', feature: 'document', label: 'Save To…' },
     {
       id: 'save-version',

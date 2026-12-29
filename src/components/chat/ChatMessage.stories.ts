@@ -194,7 +194,7 @@ const narrowChat =
     template: `<div class="${width} rounded-xl bg-panel p-4 text-surface"><ChatMessage v-bind="args" /></div>`
   })
 
-/** In a narrow chat the usage still fits whole beside the copy button, over less of the line. */
+/** In a narrow chat the usage still fits whole before the copy button, over less of the line. */
 export const WithCachedUsageInNarrowChat: Story = {
   args: { message: cachedUsageMessage, canRegenerate: true },
   render: narrowChat('w-64'),

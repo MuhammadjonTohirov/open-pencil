@@ -115,6 +115,7 @@ export default defineConfig(async ({ command, mode }) => {
             ? { main: resolve(__dirname, 'index.html'), cloud: resolve(__dirname, 'cloud.html') }
             : {
                 main: resolve(__dirname, 'index.html'),
+                permission: resolve(__dirname, 'pages/permission.html'),
                 updater: resolve(__dirname, 'updater.html')
               },
         output: { chunkFileNames }

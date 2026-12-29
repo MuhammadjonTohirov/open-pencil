@@ -134,7 +134,7 @@ export function startSaveProgress(): SaveProgress {
   const label = () => formatBytes(written)
   const timer = setTimeout(() => {
     shown = toast.startProgress(notificationMessages.get().savingDocument, {
-      progressLabel: label()
+      progressLabel: written ? label() : undefined
     })
   }, SAVE_PROGRESS_DELAY_MS)
   return {

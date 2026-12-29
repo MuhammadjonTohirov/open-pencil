@@ -18,9 +18,15 @@ export interface CachedTile {
   key: TileKey
   /** Null for a tile with nothing in it: it draws as the page colour and holds no texture. */
   image: CKImage | null
-  contentGeneration: number
+  /** Null while a sharper image is being prepared. The existing pixels still depict this layer. */
+  contentGeneration: number | null
   lastUsed: number
   bytes: number
+}
+
+interface TileFallback {
+  tiles: CachedTile[]
+  complete: boolean
 }
 
 const DEFAULT_MAX_TILE_BYTES = 128 * 1024 * 1024
@@ -79,8 +85,22 @@ function compareLevelDistance(target: number) {
  * A coarser level always covers a tile with at most four.
  */
 const MAX_FINER_FALLBACK_RATIO = 8
-/** How many partial levels a hole may layer over the nearest level that covers all of it. */
-const MAX_PARTIAL_FALLBACK_LAYERS = 2
+/** Removes the area a cached tile supplies, leaving disjoint rectangles for coarser levels. */
+function coverArea(remaining: TileWorldBounds[], bounds: TileWorldBounds): boolean {
+  let used = false
+  for (let i = remaining.length - 1; i >= 0; i--) {
+    const area = remaining[i]
+    const hit = intersectVisualBounds(area, bounds)
+    if (!hit) continue
+    used = true
+    remaining.splice(i, 1)
+    if (area.minY < hit.minY) remaining.push({ ...area, maxY: hit.minY })
+    if (area.maxY > hit.maxY) remaining.push({ ...area, minY: hit.maxY })
+    if (area.minX < hit.minX) remaining.push({ ...hit, minX: area.minX, maxX: hit.minX })
+    if (area.maxX > hit.maxX) remaining.push({ ...hit, minX: hit.maxX, maxX: area.maxX })
+  }
+  return used
+}
 
 export class TileImageCache {
   private readonly entries: ResourceCache<string, CachedTile>
@@ -88,6 +108,7 @@ export class TileImageCache {
   private readonly entriesByLevel = new Map<string, Map<number, Map<string, CachedTile>>>()
   private clock = 0
   /** Levels whose evictions the controller counts: those its current plan still needs. */
+  private watchedPage = ''
   private watchedLevels: ReadonlySet<number> = new Set()
   private watchedEvictions = 0
 
@@ -97,7 +118,12 @@ export class TileImageCache {
       // An empty tile weighs one byte: the cache refuses weightless entries.
       weight: (entry) => Math.max(1, entry.bytes),
       dispose: (entry, _id, reason) => {
-        if (reason === 'evict' && this.watchedLevels.has(entry.key.level)) this.watchedEvictions++
+        if (
+          reason === 'evict' &&
+          entry.key.pageId === this.watchedPage &&
+          this.watchedLevels.has(entry.key.level)
+        )
+          this.watchedEvictions++
         this.forgetLevelEntry(entry)
         entry.image?.delete()
       }
@@ -114,7 +140,8 @@ export class TileImageCache {
   }
 
   /** Counts evictions of tiles at `levels` from now on. */
-  watchLevels(levels: ReadonlySet<number>): void {
+  watchLevels(pageId: string, levels: ReadonlySet<number>): void {
+    this.watchedPage = pageId
     this.watchedLevels = levels
   }
 
@@ -171,19 +198,14 @@ export class TileImageCache {
   }
 
   /**
-   * Cached tiles of other levels that stand in for `key`'s missing tile, scaled, in drawing
-   * order: the nearest level that covers all of the area first, then the nearer partial levels
-   * over it, nearest last, so the sharpest content ends on top and the complete level fills
-   * whatever the partial ones miss. The area is the tile's overlap with `content`, the page's
-   * bounds, so the page copy counts as complete under a tile that reaches past the page; a tile
-   * off the page keeps its own area. The search passes over partial levels beyond the layered ones until it finds a complete one, so
-   * a hole shows the page copy rather than the page colour. Null when no level has a tile there.
+   * Covers a missing tile with the nearest cached pixels at each point. A farther level only
+   * contributes if it fills a remaining hole. Draw it first so the sharper stand-ins stay on top.
    */
   findFallback(
     key: TileKey,
     levels: number[],
     content: TileWorldBounds | null = null
-  ): CachedTile[] | null {
+  ): TileFallback | null {
     const bounds = tileWorldBounds(key)
     // A tile off the page keeps its own area.
     const area = content ? (intersectVisualBounds(bounds, content) ?? bounds) : bounds
@@ -194,25 +216,19 @@ export class TileImageCache {
       maxX: area.maxX - 1e-6,
       maxY: area.maxY - 1e-6
     }
-    const partial: CachedTile[][] = []
-    let base: CachedTile[] | null = null
+    const remaining = [inset]
+    const tiles: CachedTile[] = []
     for (const level of levels) {
-      const tiles: CachedTile[] = []
-      let complete = true
       for (const candidate of tileKeysForWorldBounds(key.pageId, level, inset)) {
-        const tile = this.get(candidate)
-        if (tile) tiles.push(tile)
-        else complete = false
+        const entry = this.getIfPresent(candidate)
+        if (entry && coverArea(remaining, tileWorldBounds(candidate))) {
+          this.get(candidate)
+          tiles.push(entry)
+        }
       }
-      if (tiles.length === 0) continue
-      if (complete) {
-        base = tiles
-        break
-      }
-      if (partial.length < MAX_PARTIAL_FALLBACK_LAYERS) partial.push(tiles)
+      if (remaining.length === 0) break
     }
-    if (!base && partial.length === 0) return null
-    return [...(base ?? []), ...partial.reverse().flat()]
+    return tiles.length ? { tiles: tiles.reverse(), complete: remaining.length === 0 } : null
   }
 
   get(key: TileKey): CachedTile | null {
@@ -244,37 +260,44 @@ export class TileImageCache {
     return entry
   }
 
-  markStale(contentGeneration: number): void {
-    for (const entry of this.entries.values()) {
-      if (entry.contentGeneration >= contentGeneration)
-        entry.contentGeneration = contentGeneration - 1
-    }
+  /** Release this page's images when its chunk index is evicted. */
+  clearPage(pageId: string): void {
+    for (const tiles of this.entriesByLevel.get(pageId)?.values() ?? [])
+      for (const id of tiles.keys()) this.entries.delete(id)
   }
 
-  invalidateBounds(pageId: string, bounds: TileWorldBounds, contentGeneration: number): number {
+  invalidateBounds(
+    pageId: string,
+    bounds: TileWorldBounds,
+    contentGeneration: number,
+    keepPreview = false
+  ): number {
     let invalidated = 0
-    for (const [id, entry] of this.entries) {
-      if (entry.key.pageId !== pageId) continue
-      const size = tileWorldSize(entry.key.level)
-      const minX = entry.key.x * size
-      const minY = entry.key.y * size
-      if (
-        minX >= bounds.maxX ||
-        minY >= bounds.maxY ||
-        minX + size <= bounds.minX ||
-        minY + size <= bounds.minY
-      ) {
-        entry.contentGeneration = contentGeneration
-        continue
+    for (const tiles of this.entriesByLevel.get(pageId)?.values() ?? [])
+      for (const [id, entry] of tiles) {
+        const size = tileWorldSize(entry.key.level)
+        const minX = entry.key.x * size
+        const minY = entry.key.y * size
+        if (
+          minX >= bounds.maxX ||
+          minY >= bounds.maxY ||
+          minX + size <= bounds.minX ||
+          minY + size <= bounds.minY
+        ) {
+          if (entry.contentGeneration !== null) entry.contentGeneration = contentGeneration
+          continue
+        }
+        if (keepPreview) entry.contentGeneration = null
+        else this.entries.delete(id)
+        invalidated++
       }
-      this.entries.delete(id)
-      invalidated++
-    }
     return invalidated
   }
 
-  advanceGeneration(contentGeneration: number): void {
-    for (const entry of this.entries.values()) entry.contentGeneration = contentGeneration
+  advanceGeneration(pageId: string, contentGeneration: number): void {
+    for (const tiles of this.entriesByLevel.get(pageId)?.values() ?? [])
+      for (const entry of tiles.values())
+        if (entry.contentGeneration !== null) entry.contentGeneration = contentGeneration
   }
 
   clear(): void {

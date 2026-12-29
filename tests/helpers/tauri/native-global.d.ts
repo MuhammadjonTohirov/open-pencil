@@ -30,6 +30,7 @@ type NativeTestStore = {
     updateNode: (id: string, changes: Record<string, unknown>) => void
   }
   createShape: (type: string, x: number, y: number, width: number, height: number) => string
+  saveFigFileToPath: (path: string) => Promise<boolean>
   requestRender: () => void
   select: (ids: string[]) => void
   startTextEditing: (id: string) => void

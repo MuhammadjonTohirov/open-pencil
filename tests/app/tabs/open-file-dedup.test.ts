@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'bun:test'
 
+import { effectScope, nextTick, shallowRef } from 'vue'
+
 import * as figModule from '@open-pencil/core/io/formats/fig'
 import * as layoutModule from '@open-pencil/core/layout'
 import { SceneGraph } from '@open-pencil/scene-graph'
@@ -26,6 +28,7 @@ import {
   withHomePinned,
   type Tab
 } from '@/app/tabs'
+import { useDesktopTabSession } from '@/app/tabs/desktop-session'
 import { fileIdentitiesMatch, findTabByFileIdentity } from '@/app/tabs/open/identity'
 function setupGlobals() {
   Reflect.defineProperty(globalThis, 'window', {
@@ -247,6 +250,142 @@ describe('openFileInNewTab deduplication', () => {
     resetRecoveryStoreForTests()
   })
 
+  test('resumes the active draft on its saved page and leaves another window’s copy alone', async () => {
+    createHomeTab()
+    resetRecoveryStoreForTests(createMemoryRecoveryStore())
+    const graph = new SceneGraph()
+    const pageId = graph.addPage('Selected page').id
+    vi.spyOn(figModule, 'readFigFile').mockResolvedValue(graph)
+    const previous = 'previous-window-session'
+    const copies = [
+      { id: 'mine', sessionId: previous },
+      { id: 'other', sessionId: 'other-window-session' }
+    ]
+    const scope = effectScope()
+    try {
+      for (const copy of copies) {
+        await getRecoveryStore().write({
+          ...copy,
+          documentName: copy.id,
+          figBytes: new Uint8Array([1])
+        })
+      }
+      const saved = shallowRef<string | null>(
+        JSON.stringify({
+          sessionId: previous,
+          active: 'mine',
+          documents: copies.map(({ id }) => ({ id, name: id, path: null, pageId, dirty: true }))
+        })
+      )
+      const resume = expectDefined(scope.run(() => useDesktopTabSession(saved, async () => false)))
+      const errors: unknown[] = []
+      await settleFileOpen(resume(true, (_name, error) => errors.push(error)))
+      expect(errors).toEqual([])
+      expect(getActiveStore().getRecoveryId()).toBe('mine')
+      expect(getActiveStore().state.currentPageId).toBe(pageId)
+      expect(getActiveStore().hasUnsavedChanges()).toBe(true)
+      expect((await getRecoveryStore().read('other'))?.sessionId).toBe('other-window-session')
+    } finally {
+      scope.stop()
+      resetRecoveryStoreForTests()
+    }
+  })
+
+  test('a terminated desktop editor returns to Home and leaves its draft available', async () => {
+    resetRecoveryStoreForTests(createMemoryRecoveryStore())
+    const scope = effectScope()
+    try {
+      const draft = { id: 'crashed-draft', sessionId: 'terminated', documentName: 'Draft' }
+      await getRecoveryStore().write({ ...draft, figBytes: new Uint8Array([1]) })
+      const saved = shallowRef<string | null>(
+        JSON.stringify({
+          sessionId: draft.sessionId,
+          active: draft.id,
+          documents: [
+            { id: draft.id, name: draft.documentName, path: null, pageId: '1:3', dirty: true }
+          ]
+        })
+      )
+      const resume = expectDefined(scope.run(() => useDesktopTabSession(saved, async () => true)))
+      await resume(true, (_name, error) => {
+        throw error
+      })
+      expect(getTabsSnapshot().find((tab) => tab.store === getActiveStore())?.kind).toBe('home')
+      expect(figModule.readFigFile).not.toHaveBeenCalled()
+      expect((await getRecoveryStore().read(draft.id))?.sessionId).toBe(draft.sessionId)
+    } finally {
+      scope.stop()
+      resetRecoveryStoreForTests()
+    }
+  })
+
+  test('a background termination waits for the window before restoring its dirty tab', async () => {
+    createHomeTab()
+    resetRecoveryStoreForTests(createMemoryRecoveryStore())
+    const graph = new SceneGraph()
+    const pageId = graph.addPage('In progress').id
+    vi.spyOn(figModule, 'readFigFile').mockResolvedValue(graph)
+    const id = 'locked-draft'
+    const sessionId = 'locked-window'
+    const scope = effectScope()
+    try {
+      await getRecoveryStore().write({
+        id,
+        sessionId,
+        documentName: 'Draft',
+        figBytes: new Uint8Array([1])
+      })
+      const saved = shallowRef<string | null>(
+        JSON.stringify({
+          sessionId,
+          active: id,
+          inactive: true,
+          documents: [{ id, pageId, path: null, dirty: true, name: 'Draft' }]
+        })
+      )
+      const inactive = shallowRef(true)
+      const resume = expectDefined(
+        scope.run(() => useDesktopTabSession(saved, async () => true, inactive))
+      )
+      const pending = resume(true, (_name, error) => {
+        throw error
+      })
+      await Promise.resolve()
+      expect(saved.value).not.toBeNull()
+      expect(figModule.readFigFile).not.toHaveBeenCalled()
+      inactive.value = false
+      await settleFileOpen(pending)
+      expect(getActiveStore().getRecoveryId()).toBe(id)
+      expect(getActiveStore().state.currentPageId).toBe(pageId)
+      expect(getActiveStore().hasUnsavedChanges()).toBe(true)
+    } finally {
+      scope.stop()
+      resetRecoveryStoreForTests()
+    }
+  })
+
+  test('records the first unsaved edit and records a lock immediately', async () => {
+    const scope = effectScope()
+    const saved = shallowRef<string | null>(null)
+    const inactive = shallowRef(false)
+    try {
+      const resume = expectDefined(
+        scope.run(() => useDesktopTabSession(saved, async () => false, inactive))
+      )
+      await resume(false, (_name, error) => {
+        throw error
+      })
+      const store = getActiveStore()
+      store.markDocumentChanged()
+      await nextTick()
+      expect(saved.value).toContain('"dirty":true')
+      inactive.value = true
+      expect(saved.value).toContain('"inactive":true')
+    } finally {
+      scope.stop()
+    }
+  })
+
   test('opens a file beside a restored Untitled copy, never over it', async () => {
     resetRecoveryStoreForTests(createMemoryRecoveryStore())
     await getRecoveryStore().write({
@@ -328,6 +467,29 @@ describe('openFileInNewTab deduplication', () => {
     expect([after.kind, after.store]).toEqual(['home', home.store])
     // Home was in front when the open began, so it is again, not the other design.
     expect(getActiveStore()).toBe(home.store)
+  })
+
+  test('keeps the opening tab and shows the last page chosen before its first frame', async () => {
+    createHomeTab()
+    const count = tabCount()
+    const graph = new SceneGraph()
+    const second = graph.addPage('Second').id
+    const third = graph.addPage('Third').id
+    vi.spyOn(figModule, 'readFigFile').mockResolvedValue(graph)
+    const path = '/tmp/multiple-pages.fig'
+    const opening = openFileInNewTab(new File([], 'multiple-pages.fig'), { path })
+    let navigation: Promise<unknown> | undefined
+    await settleFileOpen(opening, (store) => {
+      navigation ??= Promise.all([store.switchPage(second), store.switchPage(third)])
+      acknowledgePresentation(store)
+    })
+    expect(navigation).toBeDefined()
+    await settleFileOpen(Promise.resolve(navigation))
+    const store = await opening
+    expect(getActiveStore() === store).toBe(true)
+    expect(tabCount()).toBe(count + 1)
+    expect(store.getSourceIdentity().path).toBe(path)
+    expect(store.state.currentPageId).toBe(third)
   })
 
   test('keeps a document open in its tab when its first frame cannot be shown', async () => {

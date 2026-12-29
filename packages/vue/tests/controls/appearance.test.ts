@@ -219,3 +219,56 @@ describe('appearance control state', () => {
     expect(graph.getNode(second.id)?.cornerSmoothing).toBe(0.8)
   })
 })
+test('vector radius supports mixed corners, cancels previews and commits a single undo', () => {
+  const graph = makeSceneGraph()
+  const point = { x: 0, y: 0 }
+  const vector = graph.createNode('VECTOR', firstPageId(graph), {
+    width: 100,
+    height: 100,
+    vectorNetwork: {
+      vertices: [point, { x: 100, y: 0, cornerRadius: 4 }, { x: 100, y: 100 }, { x: 0, y: 100 }],
+      segments: [0, 1, 2, 3].map((start) => ({
+        start,
+        end: (start + 1) % 4,
+        tangentStart: point,
+        tangentEnd: point
+      })),
+      regions: [{ windingRule: 'NONZERO', loops: [[0, 1, 2, 3]] }]
+    },
+    fillGeometry: [{ windingRule: 'NONZERO', commandsBlob: new Uint8Array() }]
+  })
+  const editor = createEditor({ graph })
+  const actions = createAppearanceActions({
+    editor,
+    node: computed(() => graph.getNode(vector.id) ?? null),
+    nodes: computed(() => []),
+    isMulti: computed(() => false),
+    merged: (key) => graph.getNode(vector.id)?.[key] ?? MIXED
+  })
+  expect(appearanceState(vector).vectorCornerRadiusValue.value).toBe(MIXED)
+
+  const read = () => graph.getNode(vector.id)
+  const values = () => read()?.vectorNetwork?.vertices.map((anchor) => anchor.cornerRadius ?? 0)
+  actions.updateVectorRadius(15)
+  expect(values()).toEqual([15, 15, 15, 15])
+  actions.cancelVectorRadius()
+  expect(values()).toEqual([0, 4, 0, 0])
+  expect(editor.undo.canUndo).toBe(false)
+
+  actions.updateVectorRadius(8)
+  actions.updateVectorRadius(12)
+  actions.commitVectorRadius()
+  expect(values()).toEqual([12, 12, 12, 12])
+  expect(read()?.vectorNetwork?.vertices.map(({ x, y }) => [x, y])).toEqual([
+    [0, 0],
+    [100, 0],
+    [100, 100],
+    [0, 100]
+  ])
+  expect(read()?.fillGeometry[0].commandsBlob.length).toBeGreaterThan(40)
+  editor.undo.undo()
+  expect(values()).toEqual([0, 4, 0, 0])
+  expect(read()?.fillGeometry[0].commandsBlob.length).toBe(0)
+  editor.undo.redo()
+  expect(values()).toEqual([12, 12, 12, 12])
+})

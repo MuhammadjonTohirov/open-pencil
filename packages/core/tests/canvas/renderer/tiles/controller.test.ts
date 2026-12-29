@@ -65,21 +65,20 @@ describe('tile scheduling', () => {
     }
   })
 
-  test('zooms over the quantized step rendered mid-gesture and the exact level once it pauses', () => {
+  test('reuses cached coverage at a changing zoom and renders the exact level once it pauses', () => {
     const { graph, surface, renderer, pageId } = createGridScene(ck)
     const controller = stillController()
     try {
       const result = renderUntilSettled(controller, { renderer, graph })
       expect(result.covered).toBe(true)
 
-      // The level moves: the quantized step above 1.3, √2, renders under the moving budget and
-      // stands in for the exact level with the level-1 tiles.
+      // The settled view covers this zoom, so the gesture can present it without rasterizing.
       renderer.zoom = 1.3
       renderer.navigationPhase = 'zoom'
       const moving = controller.renderFrame(renderer, surface.getCanvas(), graph, 1, 1)
       expect(moving.covered).toBe(false)
-      expect(moving.metrics.interruptibleCompleted).toBeGreaterThan(0)
-      expect(controller.isRendered({ pageId, level: 2 ** 0.5, x: 0, y: 0 })).toBe(true)
+      expect(moving.metrics.interruptibleCompleted + moving.metrics.mandatoryCompleted).toBe(0)
+      expect(controller.isRendered({ pageId, level: 2 ** 0.5, x: 0, y: 0 })).toBe(false)
       expect(controller.isRendered({ pageId, level: 1.3, x: 0, y: 0 })).toBe(false)
       expect(moving.fallbackTileCount).toBeGreaterThan(0)
       expect(moving.uncoveredAreaCount).toBe(0)
@@ -171,6 +170,38 @@ describe('tile scheduling', () => {
     }
   })
 
+  test('retains a fitted page when a hidden window trims its zoom cache', () => {
+    const { graph, surface, renderer, pageId } = createGridScene(ck)
+    const clock = steppedClock()
+    const tileBytes = 512 * 512 * 4
+    const controller = new TiledSceneController({
+      now: clock.now,
+      tileCacheBudget: (_, memory) => (memory.hidden ? 2 : 48) * tileBytes + 4096
+    })
+    try {
+      renderer.zoom = 0.5
+      renderer.panX = 24
+      renderer.panY = 24
+      renderFramesWhile(controller, { renderer, graph }, 10, isPending)
+      renderer.zoom = 2
+      renderUntilSettled(controller, { renderer, graph })
+      controller.setMemory({ hidden: true })
+      controller.setMemory({})
+      // Both tiles of the fitted page survive, including the side beyond the last close-up.
+      for (const x of [0, 1]) {
+        expect(controller.isRendered({ pageId, level: 0.5, x, y: 0 })).toBe(true)
+      }
+      clock.step = 10
+      renderer.zoom = 0.5
+      renderer.navigationPhase = 'zoom'
+      const result = controller.renderFrame(renderer, surface.getCanvas(), graph, 1, 1)
+      expect(result.uncoveredContentAreaCount).toBe(0)
+    } finally {
+      controller.destroy()
+      renderer.destroy()
+    }
+  })
+
   test('zooms out over a coarse copy of the whole page beyond the settled viewport', () => {
     const { graph, surface, renderer, pageId } = createGridScene(ck)
     // Content far outside the settled viewport: only the whole-page level can stand in for it.
@@ -240,27 +271,27 @@ describe('tile scheduling', () => {
         (idle) => idle.metrics.interruptibleCompleted === 0
       )
       // The 1280 × 800 viewport at level 1 is three by two tiles of 512. The page is first
-      // shown whole, so the one tile stays hidden with the rest at the page colour.
+      // shown progressively as each tile becomes ready.
       const visibleTiles = 3 * 2
       expect(idle.metrics.interruptibleCompleted).toBe(1)
-      expect(idle.uncoveredAreaCount).toBe(visibleTiles)
+      expect(idle.uncoveredAreaCount).toBe(visibleTiles - 1)
 
       // Panning, a job estimated over the budget is skipped and the holes stay page colour.
       renderer.navigationPhase = 'pan'
       const panning = controller.renderFrame(renderer, surface.getCanvas(), graph, 1, 1)
       expect(panning.metrics.interruptibleCompleted).toBe(0)
-      // Every queued tile is too dear, and each is tried before the frame gives up.
-      expect(panning.metrics.skippedWithFallback).toBe(visibleTiles - 1)
+      expect(panning.metrics.mandatoryCompleted).toBe(0)
       expect(panning.fallbackTileCount).toBe(0)
-      expect(panning.uncoveredAreaCount).toBe(visibleTiles)
+      expect(panning.uncoveredAreaCount).toBe(visibleTiles - 1)
       expect(panning.pending).toBe(true)
 
-      // Idle again, the level presents once its last tile renders.
+      // Idle again, completed tiles fill the remaining holes.
       renderer.navigationPhase = 'idle'
       let settled = panning
       for (let frame = 0; frame < 60 && !settled.covered; frame++) {
+        const previous = settled.uncoveredAreaCount
         settled = controller.renderFrame(renderer, surface.getCanvas(), graph, 1, 1)
-        expect(settled.uncoveredAreaCount).toBe(settled.covered ? 0 : visibleTiles)
+        expect(settled.uncoveredAreaCount).toBeLessThanOrEqual(previous)
       }
       expect(settled.covered).toBe(true)
     } finally {

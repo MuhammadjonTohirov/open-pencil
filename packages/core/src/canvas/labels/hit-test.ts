@@ -7,6 +7,7 @@ import { LabelCache } from './cache'
 import {
   labelLayout,
   labelViewport,
+  showsCanvasTitle,
   type LabelKind,
   type LabelLayout,
   type LabelTextMetrics
@@ -16,6 +17,8 @@ import { frameLabelPlacement, labelLocalPoint, labelTransform } from './transfor
 
 export interface LabelHitOptions {
   preview?: RotationPreview | null
+  compactCanvasTitles?: boolean
+  keepsCanvasTitle?: (id: string) => boolean
   viewport?: Parameters<LabelCache['getSections']>[1]
   measure?: (node: SceneNode, layout: LabelLayout) => LabelTextMetrics | null
   /**
@@ -40,7 +43,17 @@ function hitLabel(
     kind === 'frame'
       ? frameLabelPlacement(node, graph, options.preview)
       : { ...labelTransform(node, graph, options.preview), width: node.width }
-  let layout = labelLayout(kind, placement.width * zoom, inside)
+  const screenWidth = placement.width * zoom
+  if (
+    !showsCanvasTitle(
+      kind,
+      screenWidth,
+      options.compactCanvasTitles,
+      options.keepsCanvasTitle?.(node.id)
+    )
+  )
+    return null
+  let layout = labelLayout(kind, screenWidth, inside)
   if (!layout) return null
   const point = labelLocalPoint(placement, zoom, {
     x: canvasX,

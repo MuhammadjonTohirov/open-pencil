@@ -1,5 +1,6 @@
 import type { SceneGraph } from '@open-pencil/scene-graph'
 
+import { ResourceCache } from '#core/cache/resource'
 import {
   nodeRequiresAtomicChunk,
   RenderChunkIndex,
@@ -10,170 +11,156 @@ import type { TileImageCache } from './cache'
 import {
   applyInvalidations,
   applyStructureChanges,
+  MAX_INCREMENTAL_STRUCTURE_CHANGES,
   type PageTiles,
   type PendingInvalidation,
   type PendingStructureChange
 } from './structure'
 
-/**
- * The page the tiles show: its chunk index, the content generation the tiles were built for,
- * and the layer changes recorded since the last frame, applied to the index and the caches
- * built from it when the next frame starts.
- */
+/** Keep recent pages' spatial indexes. Their raster tiles all share the renderer's byte budget. */
+const MAX_INDEXED_PAGES = 4
+
+interface IndexedPage extends PageTiles {
+  paint: string
+  generation: number
+  changes: Map<string, PendingInvalidation>
+  structure: PendingStructureChange[]
+  changedAt: number
+}
+
 export class TilePageContent {
-  private chunkIndex: RenderChunkIndex | null = null
-  private page: string | null = null
-  private contentGeneration = -1
-  private pendingInvalidations: PendingInvalidation[] = []
-  /** Layers added, removed, moved between parents, or changed in kind since the last frame. */
-  private pendingStructure: PendingStructureChange[] = []
-  /** When the content last changed, so the background stages wait for a quiet spell. */
-  private changedAt = Number.NEGATIVE_INFINITY
+  private readonly pages: ResourceCache<string, IndexedPage>
+  private graph: SceneGraph | null = null
+  private current: IndexedPage | null = null
 
   constructor(
     private readonly now: () => number,
     private readonly pictureCache: RenderChunkPictureCache,
     private readonly tileCache: TileImageCache
-  ) {}
-
-  /** The page's chunk index, null until a frame builds it. */
-  get index(): RenderChunkIndex | null {
-    return this.chunkIndex
-  }
-
-  /** The content generation the index and the tiles reflect. */
-  get generation(): number {
-    return this.contentGeneration
-  }
-
-  /** When a recorded change last reached the index. */
-  get lastChangeAt(): number {
-    return this.changedAt
-  }
-
-  /**
-   * Records that `nodeId` changed, with the bounds of the chunks that drew it; a change that
-   * moves it between interruptible and atomic chunks reshapes them and counts as structural.
-   */
-  invalidateNode(nodeId: string, graph?: SceneGraph): void {
-    const chunks = this.chunkIndex?.getChunksDependingOnNode(nodeId) ?? []
-    const owningChunks = this.chunkIndex?.getChunksForNode(nodeId) ?? []
-    const node = graph?.getNode(nodeId)
-    if (
-      graph &&
-      node &&
-      owningChunks.some((chunk) => chunk.interruptible === nodeRequiresAtomicChunk(graph, node))
-    ) {
-      this.invalidateStructure(nodeId, node.parentId)
-      return
-    }
-    this.pendingInvalidations.push({
-      nodeId,
-      previousBounds: chunks.map(({ minX, minY, maxX, maxY }) => ({ minX, minY, maxX, maxY }))
+  ) {
+    this.pages = new ResourceCache({
+      maxEntries: MAX_INDEXED_PAGES,
+      dispose: (page) => {
+        page.index.dispose()
+        tileCache.clearPage(page.pageId)
+        if (this.current === page) this.current = null
+      }
     })
   }
 
-  /** Records that `nodeId` was added, removed, or moved under another parent. */
+  get index(): RenderChunkIndex | null {
+    return this.current?.index ?? null
+  }
+
+  get generation(): number {
+    return this.current?.generation ?? -1
+  }
+
+  get lastChangeAt(): number {
+    return this.current?.changedAt ?? Number.NEGATIVE_INFINITY
+  }
+
+  /** Remember the old bounds even if the layer is edited repeatedly before returning to its page. */
+  invalidateNode(nodeId: string, graph?: SceneGraph, keepPreview = false): void {
+    for (const page of this.pages.values()) {
+      if (page.structure.length > MAX_INCREMENTAL_STRUCTURE_CHANGES) continue
+      const pending = page.changes.get(nodeId)
+      const chunks = page.index.getChunksDependingOnNode(nodeId)
+      if (!chunks.length) continue
+      const node = graph?.getNode(nodeId)
+      if (
+        !keepPreview &&
+        graph &&
+        node &&
+        page.index
+          .getChunksForNode(nodeId)
+          .some((chunk) => chunk.interruptible === nodeRequiresAtomicChunk(graph, node))
+      ) {
+        this.recordStructure(page, nodeId, node.parentId)
+      } else if (!pending || (!keepPreview && pending.keepPreview)) {
+        page.changes.set(nodeId, {
+          nodeId,
+          keepPreview,
+          previousBounds: chunks.map(({ minX, minY, maxX, maxY }) => ({ minX, minY, maxX, maxY }))
+        })
+      }
+    }
+  }
+
+  /** A reparent reports each parent, so both the old and new pages update their own tiles. */
   invalidateStructure(nodeId: string, parentId?: string | null): void {
-    if (!this.chunkIndex) return
-    this.pendingStructure.push({ nodeId, parentId: parentId ?? null })
+    if (!this.graph) return
+    if (this.pages.has(nodeId) && !this.graph.getNode(nodeId)) this.pages.delete(nodeId)
+    const pageId = this.graph.pageOf(parentId ?? nodeId)
+    const page = pageId ? this.pages.peek(pageId) : undefined
+    if (page) this.recordStructure(page, nodeId, parentId ?? null)
   }
 
-  /** Whether changes recorded since the last frame still await it. */
+  private recordStructure(page: IndexedPage, nodeId: string, parentId: string | null) {
+    // One beyond the limit means rebuild on return. Later edits need no more records.
+    if (page.structure.length <= MAX_INCREMENTAL_STRUCTURE_CHANGES)
+      page.structure.push({ nodeId, parentId })
+  }
+
   hasPendingWork(): boolean {
-    return this.pendingInvalidations.length > 0 || this.pendingStructure.length > 0
+    return !!this.current && (this.current.changes.size > 0 || this.current.structure.length > 0)
   }
 
-  /**
-   * Brings the index up to the frame: applies the recorded changes to the page it was built
-   * for, and builds it for `pageId` when there is none. `invalidate` drops every tile, as when
-   * the page changed or its structure changed too much to apply a subtree at a time.
-   */
+  /** Changes since the last drawn frame belong to their page even while another is on screen. */
   sync(
     graph: SceneGraph,
     pageId: string | null,
-    contentGeneration: number,
-    invalidate: () => void
+    generation: number,
+    paint: string,
+    resetView: () => void
   ): void {
-    // Node changes arrive through invalidateNode() and structural ones through
-    // invalidateStructure(), so a new content generation on its own is a redraw request (every
-    // requestRender() bumps it) and the rendered tiles stay valid. Invalidations also arrive
-    // without a new generation, as when an image preview decodes.
-    if (this.chunkIndex && this.page === pageId && this.pendingStructure.length > 0) {
-      this.applyPendingStructure(graph, contentGeneration, invalidate)
+    if (graph !== this.graph) {
+      this.reset()
+      this.graph = graph
     }
-    if (
-      this.chunkIndex &&
-      this.page === pageId &&
-      (this.contentGeneration !== contentGeneration || this.pendingInvalidations.length > 0)
-    ) {
-      this.applyPendingInvalidations(graph, contentGeneration)
+    if (!pageId) {
+      if (this.current) resetView()
+      this.current = null
+      return
     }
-    if (this.chunkIndex && this.page !== pageId) invalidate()
-    // Without an index nothing can be shown, so a page that arrives mid-gesture builds its index
-    // at once; its tiles then fill in under the moving budget rather than after the gesture.
-    if (this.chunkIndex === null && pageId) {
-      this.ensureIndex(graph, pageId, contentGeneration)
+    let page = this.pages.get(pageId)
+    const rebuild =
+      page &&
+      (page.paint !== paint ||
+        (page.structure.length > 0 &&
+          !applyStructureChanges(page, graph, page.structure, generation)))
+    if (!page || this.current !== page || rebuild) resetView()
+    if (rebuild) {
+      this.pages.delete(pageId)
+      page = undefined
     }
+    if (!page) {
+      page = {
+        pageId,
+        paint,
+        generation,
+        index: RenderChunkIndex.build(graph, pageId).index,
+        tileCache: this.tileCache,
+        pictureCache: this.pictureCache,
+        changedAt: Number.NEGATIVE_INFINITY,
+        changes: new Map(),
+        structure: []
+      }
+      this.pages.set(pageId, page)
+    } else {
+      if (page.changes.size || page.structure.length) page.changedAt = this.now()
+      if (page.changes.size || page.generation !== generation)
+        applyInvalidations(page, graph, [...page.changes.values()], generation)
+      page.changes.clear()
+      page.structure.length = 0
+      page.generation = generation
+    }
+    this.current = page
   }
 
-  /** Drops the index and every recorded change. */
   reset(): void {
-    this.chunkIndex?.dispose()
-    this.chunkIndex = null
-    this.page = null
-    this.contentGeneration = -1
-    this.changedAt = Number.NEGATIVE_INFINITY
-    this.pendingInvalidations = []
-    this.pendingStructure = []
-  }
-
-  private applyPendingInvalidations(graph: SceneGraph, contentGeneration: number): void {
-    const page = this.pageTiles()
-    if (!page) return
-    applyInvalidations(page, graph, this.pendingInvalidations, contentGeneration)
-    if (this.pendingInvalidations.length > 0) this.changedAt = this.now()
-    this.pendingInvalidations = []
-    this.contentGeneration = contentGeneration
-  }
-
-  private applyPendingStructure(
-    graph: SceneGraph,
-    contentGeneration: number,
-    invalidate: () => void
-  ): void {
-    const page = this.pageTiles()
-    if (!page) return
-    if (!applyStructureChanges(page, graph, this.pendingStructure, contentGeneration)) {
-      invalidate()
-      return
-    }
-    this.pendingStructure = []
-    this.contentGeneration = contentGeneration
-    this.changedAt = this.now()
-  }
-
-  private pageTiles(): PageTiles | null {
-    if (!this.chunkIndex || !this.page) return null
-    return {
-      index: this.chunkIndex,
-      pageId: this.page,
-      pictureCache: this.pictureCache,
-      tileCache: this.tileCache
-    }
-  }
-
-  private ensureIndex(graph: SceneGraph, pageId: string | null, contentGeneration: number): void {
-    if (this.chunkIndex && this.page === pageId && this.contentGeneration === contentGeneration) {
-      return
-    }
-    this.chunkIndex?.dispose()
-    this.pictureCache.clear()
-    this.tileCache.markStale(contentGeneration)
-    this.page = pageId
-    this.contentGeneration = contentGeneration
-    // A fresh index already reflects every change recorded before it was built.
-    this.pendingInvalidations = []
-    this.chunkIndex = pageId ? RenderChunkIndex.build(graph, pageId).index : null
+    this.pages.clear()
+    this.current = null
+    this.graph = null
   }
 }

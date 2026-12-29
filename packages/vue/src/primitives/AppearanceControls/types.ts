@@ -11,6 +11,9 @@ export interface AppearanceControlsActions {
   setBlendMode(value: BlendMode): void
   toggleVisibility(): void
   toggleIndependentCorners(): void
+  updateVectorRadius(value: number): void
+  commitVectorRadius(): void
+  cancelVectorRadius(): void
   updateUniformRadius(value: number): void
   commitUniformRadius(): void
   updateCornerProp(key: CornerGeometryKey, value: number): void
@@ -21,6 +24,8 @@ export interface AppearanceControlsRootSlotProps {
   node: SceneNode | null
   isMulti: boolean
   active: boolean
+  hasVectorCornerRadius: boolean
+  vectorCornerRadiusValue: MixedValue<number>
   hasCornerRadius: boolean
   /** A multi-selection with no layer that has corners shows the radius disabled, as Figma does. */
   cornerRadiusDisabled: boolean

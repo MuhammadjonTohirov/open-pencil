@@ -33,6 +33,7 @@ export function reusableTabStore(): OpeningTab {
   const source = current?.store.getSourceIdentity()
   const isUntouched =
     current?.kind === 'document' &&
+    !current.store.state.preparation &&
     current.store.state.documentName === 'Untitled' &&
     !current.store.undo.canUndo &&
     !current.store.hasUnsavedChanges() &&
@@ -89,7 +90,8 @@ export async function showImportedGraph(
   store: EditorStore,
   graph: SceneGraph,
   prepare?: () => void | Promise<void>,
-  load?: DocumentLoadSession
+  load?: DocumentLoadSession,
+  resumePageId?: string
 ): Promise<void> {
   load?.update({ phase: 'materializing', detail: store.state.documentName })
   // The page this tab will show is prepared by switchPage below. Preparing the first page in a
@@ -102,14 +104,17 @@ export async function showImportedGraph(
   // A document opens where it was left; a new one on its first page, fitted.
   const remembered = rememberedDocumentView(store)
   const firstPageId = store.graph.getPages()[0]?.id ?? store.graph.rootId
-  const pageId = remembered?.pageId ?? firstPageId
+  const pageId =
+    resumePageId && store.graph.getPages().some((page) => page.id === resumePageId)
+      ? resumePageId
+      : (remembered?.pageId ?? firstPageId)
   load?.update({ phase: 'populating-page', detail: store.graph.getNode(pageId)?.name ?? null })
   // The view is placed before the first frame counts as shown, so the loader gives way to the
   // page drawn where it opens rather than one that then moves and fills in.
   await store.switchPage(pageId, {
     preparation: load,
     beforePresentation: async () => {
-      if (remembered) {
+      if (remembered?.pageId === pageId) {
         await nextShownFrame({ signal: load?.signal })
         store.centerOn(remembered.center.x, remembered.center.y, remembered.zoom)
       } else {

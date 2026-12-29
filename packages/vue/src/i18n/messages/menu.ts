@@ -1,6 +1,17 @@
 import { i18n } from '#vue/i18n/create'
 
 export const menuMessageDefaults = {
+  communityFiles: 'Community files',
+  plugins: 'Plugins',
+  searchPlugins: 'Search plugins…',
+  searchFigmaCommunity: 'Search Figma Community',
+  recentPlugins: 'Recent plugins',
+  featuredFiles: 'Featured files',
+  featuredPlugins: 'Featured plugins',
+  noRecentPlugins: 'No recent plugins yet.',
+  communityOpenFailed: 'Couldn’t open Figma Community.',
+  openDownloadedFile: 'Open downloaded file…',
+  pluginListings: 'Browse plugin listings on Figma Community.',
   file: 'File',
   edit: 'Edit',
   view: 'View',

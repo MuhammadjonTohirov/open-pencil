@@ -1,9 +1,11 @@
 import { expect, test } from 'bun:test'
 
+import { propertyBinding } from '#fig-tests/helpers/component-props'
 import { figArchiveOf } from '#fig-tests/helpers/fig-fixtures'
 import { checkpointComponent } from '#fig/document/component/checkpoint'
 import { materializeDocument } from '#fig/document/materialize'
 import { createFigDocumentSession } from '#fig/document/session'
+import { savedPropertyCopyIds } from '#fig/node-change/export/property-copies'
 
 import type { NodeChange } from '@open-pencil/kiwi/fig/codec'
 import { guid } from '@open-pencil/test-support/fig/guid'
@@ -114,6 +116,57 @@ test('expands an instance of the enclosing component down to the nested instance
   graph.updateNode(sourceLabel.id, { text: 'Updated' })
   graph.syncInstances(source.materialized.root.id)
   expect(graph.getChildren(nested.id)[0].text).toBe('Overridden')
+})
+
+test('completing a partially loaded variant keeps its set property and slot binding', async () => {
+  const bytes = await figArchiveOf([
+    { guid: guid(1), type: 'DOCUMENT' },
+    { guid: guid(2), type: 'CANVAS', parentIndex: { guid: guid(1), position: 'a' } },
+    {
+      guid: guid(3),
+      type: 'FRAME',
+      isStateGroup: true,
+      parentIndex: { guid: guid(2), position: 'a' },
+      componentPropDefs: [
+        { id: guid(10), name: 'Content', type: 'SLOT' },
+        { id: guid(11), name: 'Panel', type: 'VARIANT' }
+      ]
+    },
+    {
+      guid: guid(4),
+      type: 'SYMBOL',
+      parentIndex: { guid: guid(3), position: 'a' },
+      componentPropDefs: [{ id: guid(12), parentPropDefId: guid(10) }],
+      variantPropSpecs: [{ propDefId: guid(11), value: 'Off' }]
+    },
+    {
+      guid: guid(5),
+      type: 'FRAME',
+      parentIndex: { guid: guid(4), position: 'a' },
+      ...propertyBinding(guid(12), 'SLOT_CONTENT_ID')
+    },
+    { guid: guid(6), type: 'SYMBOL', parentIndex: { guid: guid(5), position: 'a' } },
+    { guid: guid(7), type: 'CANVAS', parentIndex: { guid: guid(1), position: 'b' } },
+    {
+      guid: guid(8),
+      type: 'INSTANCE',
+      parentIndex: { guid: guid(7), position: 'a' },
+      symbolData: { symbolID: guid(6) }
+    }
+  ])
+  const session = createFigDocumentSession(bytes)
+  // The instance needs only the nested component, leaving its enclosing variant incomplete.
+  session.loadPage('1:7')
+  const variant = session.graph.getNode('1:4')
+  expect(variant?.componentPropertyDefinitions).toEqual([])
+  session.loadPage('1:2')
+  expect(session.graph.getNode('1:4')).toBe(variant)
+  expect(variant?.componentPropertyDefinitions).toEqual([])
+  expect(variant?.componentPropertyValues).toEqual({ Panel: 'Off' })
+  expect(savedPropertyCopyIds(session.graph)).toEqual(['1:12'])
+  expect(session.graph.getNode('1:5')?.componentPropertyReferences).toEqual([
+    { propertyId: '1:10', field: 'SLOT_CONTENT' }
+  ])
 })
 
 test.each([

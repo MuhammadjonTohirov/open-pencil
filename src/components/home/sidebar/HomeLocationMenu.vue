@@ -11,7 +11,7 @@ import {
 import { tv } from 'tailwind-variants'
 import { computed } from 'vue'
 
-import { useCloudMessages } from '@open-pencil/vue/i18n'
+import { useCloudMessages, useMenuMessages } from '@open-pencil/vue/i18n'
 
 import AppSkeleton from '@/components/ui/feedback/AppSkeleton.vue'
 import AppDropdownMenuRoot from '@/components/ui/menu/AppDropdownMenuRoot.vue'
@@ -55,7 +55,9 @@ const emit = defineEmits<{
 const ui = homeLocationMenu()
 const menuUI = menu()
 const t = useCloudMessages()
+const menuMessages = useMenuMessages()
 const current = computed(() => {
+  if (active.kind === 'figma-community') return menuMessages.value.communityFiles
   if (active.kind === 'recent') return t.value.homeRecent
   if (active.kind === 'shared') return t.value.homeSharedWithYou
   if (active.kind === 'trash') return t.value.homeTrash
@@ -70,6 +72,7 @@ const isActive = (location: HomeLocation) =>
   <AppDropdownMenuRoot>
     <DropdownMenuTrigger :class="ui.trigger()">
       <icon-lucide-clock v-if="active.kind === 'recent'" :class="ui.icon()" />
+      <icon-lucide-globe v-else-if="active.kind === 'figma-community'" :class="ui.icon()" />
       <icon-lucide-users v-else-if="active.kind === 'shared'" :class="ui.icon()" />
       <icon-lucide-trash-2 v-else-if="active.kind === 'trash'" :class="ui.icon()" />
       <icon-lucide-database v-else-if="active.kind === 'storage'" :class="ui.icon()" />
@@ -96,6 +99,14 @@ const isActive = (location: HomeLocation) =>
           />
         </DropdownMenuItem>
 
+        <DropdownMenuItem
+          :class="menuUI.item({ justify: 'start' })"
+          @select="emit('select', { kind: 'figma-community', id: 'figma-community' })"
+        >
+          <icon-lucide-globe :class="menuUI.icon()" />
+          <span :class="ui.itemLabel()">{{ menuMessages.communityFiles }}</span>
+          <icon-lucide-check v-if="active.kind === 'figma-community'" :class="ui.check()" />
+        </DropdownMenuItem>
         <DropdownMenuSeparator v-if="cloud" :class="menuUI.separator()" />
         <DropdownMenuGroup v-if="cloud">
           <DropdownMenuLabel :class="menuUI.label()">

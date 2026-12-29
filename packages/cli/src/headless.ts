@@ -130,12 +130,13 @@ export const documentWriteOptions = {
   output: { type: 'string', alias: 'o', description: 'Write to a different file', required: false }
 } as const
 
-/** Save a headless document as `.fig`, with the thumbnail `export --format fig` renders. */
-export async function writeFigDocument(graph: SceneGraph, filePath: string): Promise<void> {
+/** Save the document with its cover thumbnail. */
+export async function writeDesignDocument(graph: SceneGraph, filePath: string): Promise<void> {
+  const format = filePath.toLowerCase().endsWith('.openpencil') ? 'openpencil' : 'fig'
   // The thumbnail draws the Cover page, which a script run on one page may not have loaded.
   const cover = figThumbnailPageId(graph.getPages())
   if (cover) await loadDocumentPage(graph, cover)
-  const result = await io.writeDocument('fig', graph, { renderThumbnail: true })
+  const result = await io.writeDocument(format, graph, { renderThumbnail: true })
   await writeFileAtomic(filePath, result.data, { symlink: 'follow' })
 }
 

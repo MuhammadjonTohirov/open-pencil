@@ -37,6 +37,7 @@ const { target } = defineProps<{
   target?: CanvasContextTarget
 }>()
 
+const emit = defineEmits<{ plugins: [] }>()
 const store = useEditorStore()
 const { editor, selectedIds, hasSelection } = useSelectionState()
 const { menuItem } = useEditorCommands()
@@ -53,6 +54,7 @@ const entries = useCanvasContextMenu(
   }),
   () => ({
     editor,
+    openPlugins: () => emit('plugins'),
     commandMenuItem: menuItem,
     layerEntries: canvasMenu.value,
     labels: { ...t.value, hideComments: commentMessages.value.hideComments }

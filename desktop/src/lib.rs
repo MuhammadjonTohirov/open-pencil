@@ -4,11 +4,13 @@ mod credentials;
 mod explicit_sync;
 mod files;
 mod fonts;
+mod host;
 mod icons;
 mod launch;
 mod menu;
 mod network;
 mod system;
+mod stutter_diagnostics;
 mod updates;
 
 use capabilities::DesktopCapabilities;
@@ -28,6 +30,40 @@ use std::sync::Mutex;
 #[cfg(target_os = "macos")]
 use system::window::show_main_window;
 use tauri::{Emitter, Manager};
+
+/// A package that runs no host programs finds an MCP server the person runs through its
+/// discovery file, so the editor may read it there. Elsewhere it holds the server's own token,
+/// which the app keeps from the editor (`host::mcp`).
+fn discovery_for_sandbox<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    capabilities: &DesktopCapabilities,
+) {
+    use tauri_plugin_fs::FsExt;
+    if capabilities.host_processes {
+        return;
+    }
+    let paths = [
+        app.path()
+            .home_dir()
+            .ok()
+            .map(|home| home.join("Library/Application Support/OpenPencil/mcp.json")),
+        app.path()
+            .local_data_dir()
+            .ok()
+            .map(|dir| dir.join("OpenPencil/mcp.json")),
+        app.path()
+            .runtime_dir()
+            .ok()
+            .map(|dir| dir.join("openpencil/mcp.json")),
+        app.path()
+            .home_dir()
+            .ok()
+            .map(|home| home.join(".openpencil/mcp.json")),
+    ];
+    for path in paths.into_iter().flatten() {
+        let _ = app.fs_scope().allow_file(path);
+    }
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -80,17 +116,43 @@ pub fn run() {
     }
 
     builder
+        .manage(host::HostProcesses::default())
+        .manage(files::grants::FileGrants::default())
+        .manage(host::permission::Permissions::default())
+        // A reload starts the editor afresh: the programs the old page started go with it.
+        .on_page_load(|webview, payload| {
+            if webview.label() == "main"
+                && payload.event() == tauri::webview::PageLoadEvent::Started
+            {
+                let app = webview.app_handle();
+                app.state::<host::HostProcesses>().stop_all(app, true);
+            }
+        })
         .manage(capabilities)
         .manage(launch::PendingOpen::default())
+        .manage(system::crash::EditorProcessTermination::default())
         .manage(ProxyHttpRequests::default())
         .manage(network::oauth::ChatGPTOAuthLoopback::default())
         .manage(launch::PendingRooms::default())
         .manage(NativeMenuState(Mutex::new(NativeMenuInputs::default())))
         .manage(launch::PendingCloudLinks::default())
         .invoke_handler(tauri::generate_handler![
+            host::host_start,
+            host::host_write,
+            host::host_kill,
+            host::mcp_tokens,
+            host::permission::permission_questions,
+            host::permission::permission_answer,
+            files::grants::allow_save_partial,
+            files::grants::read_document_asset,
+            #[cfg(feature = "native-test")]
+            files::grants::native_test_allow_file,
+            system::windows::open_updater_window,
             agents::lookup::agent_lookup,
             agents::lookup::agent_workspace,
             files::fig::compress_fig_canvas,
+            files::openpencil::read_openpencil_thumbnail,
+            files::openpencil::update_openpencil_document,
             network::oauth::chatgpt_oauth_listen,
             network::oauth::chatgpt_oauth_wait,
             network::oauth::chatgpt_oauth_cancel,
@@ -110,6 +172,7 @@ pub fn run() {
             #[cfg(feature = "native-test")]
             launch::native_test_open_deep_link,
             system::opener::open_external_url,
+            system::figma_community::open_figma_community,
             #[cfg(feature = "native-test")]
             system::opener::take_native_test_opened_urls,
             launch::paths::path_matches_suffix,
@@ -128,8 +191,10 @@ pub fn run() {
             launch::take_pending_rooms,
             system::env::sharing_disabled_by_env,
             system::crash::take_last_panic,
+            system::crash::take_editor_process_termination,
             updates::check_for_update,
             launch::take_pending_cloud_links,
+            stutter_diagnostics::save_canvas_stutter_capture,
             system::env::webview_version
         ])
         .plugin(tauri_plugin_opener::init())
@@ -144,8 +209,11 @@ pub fn run() {
             handle_menu_event(app, event.id().0.as_str());
         })
         .setup(move |app| {
-            // Before the main window exists, so its first script can already spawn.
-            capabilities.grant(app.handle())?;
+            // Before the grants are kept, so the next launch, which may run the server itself,
+            // does not give the editor the discovery file.
+            discovery_for_sandbox(app.handle(), &capabilities);
+            // Before the main window exists, so the files it reopens are reachable.
+            files::grants::restore(app.handle());
 
             // Panics from here on are kept for the next launch to offer as a report.
             if let Ok(directory) = app.path().app_data_dir() {
@@ -171,6 +239,16 @@ pub fn run() {
                 ))
                 .build()?;
             fonts::watch::start(app.handle(), &window);
+            let handle = app.handle().clone();
+            window.on_window_event(move |event| {
+                if matches!(event, tauri::WindowEvent::Destroyed) {
+                    if let Some(catalog) =
+                        handle.get_webview_window(system::figma_community::WINDOW_LABEL)
+                    {
+                        let _ = catalog.destroy();
+                    }
+                }
+            });
 
             launch::queue_open_paths(app.handle(), args::startup_open_paths());
 
@@ -237,6 +315,7 @@ pub fn run() {
                 has_visible_windows: false,
                 ..
             } => show_main_window(_app),
+            tauri::RunEvent::Exit => _app.state::<host::HostProcesses>().stop_all(_app, false),
             _ => {}
         });
 }

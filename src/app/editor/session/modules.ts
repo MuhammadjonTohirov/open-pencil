@@ -89,6 +89,7 @@ export function createEditorStoreModules(
     /** Applies changes the document already has elsewhere, such as its room's, as no edit. */
     adoptChanges: documentIO.adoptChanges,
     saveFigFile: documentIO.saveFigFile,
+    exportFigDocument: documentIO.exportFigDocument,
     saveFigFileAs: documentIO.saveFigFileAs,
     getDocumentFilePath: documentIO.getDocumentFilePath,
     getDocumentFileHandle: documentIO.getDocumentFileHandle,
@@ -103,7 +104,7 @@ export function createEditorStoreModules(
     setStorageDocumentSource: documentIO.setStorageDocumentSource,
     setPlannedFilePath: documentIO.setPlannedFilePath,
     saveFigFileToPath: documentIO.saveFigFileToPath,
-    saveFigFileCopy: documentIO.saveFigFileCopy,
+    saveDocumentCopy: documentIO.saveDocumentCopy,
     saveFigFileToStorage: documentIO.saveFigFileToStorage,
     startWatchingCurrentFile: documentIO.startWatchingCurrentFile,
     designCheck,

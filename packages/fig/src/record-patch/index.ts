@@ -15,7 +15,7 @@ import {
 import { readFigArchiveParts, streamFigArchive, type FigImageEntry } from '../archive'
 import { guidKey } from './entry'
 import { mergeRecords, type FigRecordPatch } from './merge'
-import { archiveCodec, scanMessage } from './scan'
+import { archiveCodec, scanMessage, RECORDS_PER_BLOCK } from './scan'
 
 export {
   entryPathKey,
@@ -110,7 +110,15 @@ function encoded(codec: RuntimeCodec, type: string, value: unknown): Uint8Array 
 
 function concat(chunks: readonly Uint8Array[]): Uint8Array {
   let length = 0
-  for (const chunk of chunks) length += chunk.byteLength
+  const first = chunks[0]
+  let contiguous = !!first
+  for (const chunk of chunks) {
+    if (chunk.buffer !== first.buffer || chunk.byteOffset !== first.byteOffset + length)
+      contiguous = false
+    length += chunk.byteLength
+  }
+  // Most native blocks consist entirely of adjacent, unedited archive records.
+  if (contiguous) return new Uint8Array(first.buffer, first.byteOffset, length)
   const result = new Uint8Array(length)
   let offset = 0
   for (const chunk of chunks) {
@@ -129,44 +137,65 @@ export function patchFigMessage(
   dataRaw: Uint8Array,
   patch: FigRecordPatch
 ): Uint8Array {
+  return createMessageWriter(schemaDeflated, dataRaw)(patch, Infinity)[0]
+}
+
+/** Keep the source index between saves so editing one field never scans every record again. */
+export function createFigBlockWriter(schema: Uint8Array, data: Uint8Array) {
+  const write = createMessageWriter(schema, data)
+  return (patch: FigRecordPatch) => write(patch, RECORDS_PER_BLOCK)
+}
+
+function createMessageWriter(schemaDeflated: Uint8Array, dataRaw: Uint8Array) {
   const codec = archiveCodec(schemaDeflated)
   const { schema } = codec
   const scanned = scanMessage(codec, dataRaw)
-  const recordsPart = scanned.parts.find((part) => part.kind === 'records')
-  // Only the records an edit changed some fields of are decoded; the rest stay bytes.
-  const decode = (bytes: Uint8Array): NodeChange => {
-    if (recordsPart?.kind !== 'records') throw new Error('The archive has no records')
-    return schema.decode(schema.definition(recordsPart.type), new ByteBuffer(bytes))
-  }
-  const merged = mergeRecords(scanned.records, patch, decode)
-  const blobs = (type: string) => [
-    ...scanned.blobs,
-    ...patch.blobs.map((bytes) => encoded(codec, type, { bytes }))
-  ]
-  // Appended one by one: a document's records are far more than a call can take as arguments.
-  const chunks: Uint8Array[] = []
-  const appendField = (fieldId: number, values: readonly Uint8Array[]) => {
-    chunks.push(varUint(fieldId), varUint(values.length))
-    for (const value of values) chunks.push(value)
-  }
-  for (const part of scanned.parts) {
-    if (part.kind === 'bytes') chunks.push(part.bytes)
-    else if (part.kind === 'blobs') appendField(part.fieldId, blobs(part.type))
-    else
-      appendField(
-        part.fieldId,
-        merged.map((entry) =>
-          entry.value instanceof Uint8Array ? entry.value : encoded(codec, part.type, entry.value)
+  return (patch: FigRecordPatch, groupSize: number) => {
+    const recordsPart = scanned.parts.find((part) => part.kind === 'records')
+    // Only the records an edit changed some fields of are decoded; the rest stay bytes.
+    const decode = (bytes: Uint8Array): NodeChange => {
+      if (recordsPart?.kind !== 'records') throw new Error('The archive has no records')
+      return schema.decode(schema.definition(recordsPart.type), new ByteBuffer(bytes))
+    }
+    const merged = mergeRecords(scanned.records, patch, decode)
+    const blobs = (type: string) => [
+      ...scanned.blobs,
+      ...patch.blobs.map((bytes) => encoded(codec, type, { bytes }))
+    ]
+    // Appended one by one: a document's records are far more than a call can take as arguments.
+    const chunks: Uint8Array[] = []
+    const blocks: Uint8Array[] = []
+    const flush = () => {
+      blocks.push(concat(chunks))
+      chunks.length = 0
+    }
+    const appendField = (fieldId: number, values: readonly Uint8Array[]) => {
+      chunks.push(varUint(fieldId), varUint(values.length))
+      for (let i = 0; i < values.length; i++) {
+        chunks.push(values[i])
+        if ((i + 1) % groupSize === 0) flush()
+      }
+    }
+    for (const part of scanned.parts) {
+      if (part.kind === 'bytes') chunks.push(part.bytes)
+      else if (part.kind === 'blobs') appendField(part.fieldId, blobs(part.type))
+      else
+        appendField(
+          part.fieldId,
+          merged.map((entry) =>
+            entry.value instanceof Uint8Array ? entry.value : encoded(codec, part.type, entry.value)
+          )
         )
-      )
+    }
+    if (!scanned.hasBlobs && patch.blobs.length > 0) {
+      const field = schema.definition('Message').fields.find((entry) => entry.name === 'blobs')
+      if (!field?.definition) throw new Error('The archive schema has no blobs')
+      appendField(field.id, blobs(field.definition.name))
+    }
+    chunks.push(varUint(0))
+    flush()
+    return blocks
   }
-  if (!scanned.hasBlobs && patch.blobs.length > 0) {
-    const field = schema.definition('Message').fields.find((entry) => entry.name === 'blobs')
-    if (!field?.definition) throw new Error('The archive schema has no blobs')
-    appendField(field.id, blobs(field.definition.name))
-  }
-  chunks.push(varUint(0))
-  return concat(chunks)
 }
 
 /**

@@ -167,6 +167,11 @@ export class TileScheduler {
         metrics.staleJobsDiscarded++
         continue
       }
+      if (mandatory && elapsed + job.estimatedCost > firstJobLimitMs) {
+        this.jobs.shift()
+        deferred.push(job)
+        continue
+      }
       if (!mandatory && job.fallbackAvailable && elapsed + job.estimatedCost > budgetMs) {
         if (jobsExecuted > 0) {
           metrics.skippedWithFallback++

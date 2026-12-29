@@ -1,5 +1,6 @@
 import type { Canvas } from '@open-pencil/canvaskit'
 import type { SceneGraph } from '@open-pencil/scene-graph'
+import { intersectVisualBounds } from '@open-pencil/scene-graph/geometry'
 
 import { type RenderChunkIndex, RenderChunkPictureCache } from '#core/canvas/renderer/chunks'
 import { rendererNow } from '#core/canvas/renderer/clock'
@@ -14,9 +15,21 @@ import {
 } from './cache'
 import { TilePageContent } from './content'
 import { TileCostModel } from './cost'
-import { exactTileLevel, type TileKey, tileLevel, type TileWorldBounds } from './geometry'
+import {
+  exactTileLevel,
+  type TileKey,
+  tileKeysForWorldBounds,
+  tileLevel,
+  tileWorldBounds,
+  type TileWorldBounds
+} from './geometry'
 import { type TilePlan, planTiles, type TilePlanOptions } from './planner'
-import { drawPresentation, resolveVisible, type VisiblePresentation } from './presentation'
+import {
+  drawPresentation,
+  drawTransformPreview,
+  resolveVisible,
+  type VisiblePresentation
+} from './presentation'
 import {
   childTileKeys,
   deleteRenderedTile,
@@ -88,10 +101,6 @@ export class TiledSceneController {
    */
   visibleTilesRendered = 0
   private readonly now: () => number
-  /** The dot grid the cached tiles were painted with, which a document kind change replaces. */
-  private dotGrid: number | null = null
-  /** The page colour under the cached tiles, which a theme or page background change replaces. */
-  private pageColor = ''
   private navigationGeneration = -1
   private navigationActive = false
   private cancelledJobs = 0
@@ -99,11 +108,15 @@ export class TiledSceneController {
   private lastLevel: number | null = null
   /**
    * The level whose visible tiles have all been presented at once. Another level's tiles are
-   * held back, with the nearest level scaled in their place, until every visible one exists, so
-   * a zoom ends with the viewport sharpening in one frame rather than tile by tile. The level
+   * held back where cached pixels cover them until every visible one exists, so a zoom can
+   * sharpen in one frame. Elsewhere a ready tile fills the hole immediately. The level
    * once committed, tiles a pan reveals or an edit renews present as they land.
    */
   private committedLevel: number | null = null
+  /** The page being transformed, through the first complete tiled frame after release. */
+  private transformPage: string | null = null
+  /** A completed fit-to-page view can supply the whole page before the background copy is ready. */
+  private pageOverview: { keys: TileKey[]; level: number; bounds: TileWorldBounds } | null = null
   /**
    * Set when a frame of background work evicted a tile its own plan needs: the cache cannot hold
    * the plan, so the stages stop rather than render each other out until the view changes.
@@ -133,8 +146,12 @@ export class TiledSceneController {
     this.content = new TilePageContent(this.now, this.pictureCache, this.tileCache)
   }
 
-  invalidateNode(nodeId: string, graph?: SceneGraph): void {
-    this.content.invalidateNode(nodeId, graph)
+  invalidateNode(
+    nodeId: string,
+    graph?: SceneGraph,
+    reason: 'edit' | 'image-preview' = 'edit'
+  ): void {
+    this.content.invalidateNode(nodeId, graph, reason === 'image-preview')
   }
 
   /**
@@ -165,6 +182,12 @@ export class TiledSceneController {
    * frames, so the budget changes at once rather than at the next frame.
    */
   setMemory(memory: TileMemory): void {
+    if (memory.hidden && !this.memory.hidden) {
+      for (const key of this.pageOverview?.keys ?? []) this.tileCache.get(key)
+      this.pictureCache.clear()
+      this.surfacePool.clear()
+    }
+    if (this.memory.hidden && !memory.hidden) this.backgroundSaturated = false
     this.memory = memory
     if (this.viewportBytes > 0) {
       this.tileCache.setBudget(this.tileCacheBudget(this.viewportBytes, memory))
@@ -179,12 +202,10 @@ export class TiledSceneController {
   /**
    * Renders due tiles within the frame's budget and presents the viewport from the cache: exact
    * tiles where they exist, the nearest level's tiles scaled where they do not, and the page
-   * colour where no level has one, until its tile renders. Nothing is drawn straight from the
-   * scene, whose whole-page picture a large document cannot afford. Navigation keeps presenting
-   * and renders under a shorter budget: the exact level while panning or paused, and while the
-   * zoom level moves the quantized step at or above the scale, whose tiles outlive the frame and
-   * stand in, scaled by a fifth at most, until the exact level is complete; the retained backing
-   * plays no part. Idle time builds a pyramid of downsampled copies and a scene-rendered
+   * colour where no level has one. During a transform, chunks whose tiles are missing draw
+   * at their current positions until the final tiles are ready. Navigation keeps presenting
+   * and renders under a shorter budget: the exact level while panning or paused, and quantized
+   * tiles for areas the cache cannot cover while zooming. Idle time builds downsampled copies and a
    * backdrop around the viewport, so a zoom out finds scaled stand-ins.
    */
   renderFrame(
@@ -192,18 +213,17 @@ export class TiledSceneController {
     canvas: Canvas,
     graph: SceneGraph,
     contentGeneration: number,
-    navigationGeneration: number
+    navigationGeneration: number,
+    transforming = false
   ): TiledSceneFrameResult {
     this.navigationGeneration = navigationGeneration
     this.navigationActive = this.isNavigationActive(renderer)
+    // A drop can rebuild the index while its live transform is still on screen.
+    const showTransform = transforming || this.transformPage === renderer.pageId
     const { r, g, b, a } = renderer.pageColor
-    const pageColor = `${r},${g},${b},${a}`
-    if (renderer.pageDotGrid !== this.dotGrid || pageColor !== this.pageColor) {
-      this.invalidate()
-      this.dotGrid = renderer.pageDotGrid
-      this.pageColor = pageColor
-    }
-    this.prepareGeneration(renderer, graph, contentGeneration, navigationGeneration)
+    const paint = `${r},${g},${b},${a}:${renderer.pageDotGrid}:${renderer.fontGeneration}`
+    this.content.sync(graph, renderer.pageId, contentGeneration, paint, () => this.resetView())
+    this.cancelledJobs += this.scheduler.setGeneration(navigationGeneration, contentGeneration)
     const viewport = {
       minX: -renderer.panX / renderer.zoom,
       minY: -renderer.panY / renderer.zoom,
@@ -213,11 +233,8 @@ export class TiledSceneController {
     const index = this.content.index
     if (!index || !renderer.pageId) return this.emptyResult()
 
-    // A zoom in motion changes the exact level every frame, and a tile rendered at it is obsolete
-    // within a few frames, so while the level moves the frame renders the quantized step at or
-    // above the scale instead: its tiles serve every frame until the zoom crosses the next step,
-    // and then stand in for the exact level, scaled down by a fifth at most. A zoom that pauses,
-    // and a pan, render the exact level under the moving budget.
+    // Reuse cached pixels while the zoom changes. Only holes need a new tile at the quantized
+    // step. A pause or a pan refines the visible tiles at the exact device scale.
     const scale = renderer.zoom * renderer.dpr
     const level = exactTileLevel(scale)
     const zooming = renderer.navigationPhase === 'zoom' && level !== this.lastLevel
@@ -234,29 +251,18 @@ export class TiledSceneController {
       renderer.pageId,
       index,
       renderLevel,
+      zooming,
       viewport,
       contentGeneration,
       navigationGeneration
     )
-    const plan = planTiles(this.tileCache, planOptions)
-    this.scheduler.enqueue(plan.jobs)
-    const metrics = this.scheduler.runFrame(
-      (job, remainingMs) => this.executeJob(renderer, graph, index, job, remainingMs),
-      this.navigationActive ? NAVIGATION_TILE_BUDGET_MS : TILE_FRAME_BUDGET_MS,
-      this.firstJobLimit()
+    const { metrics, next } = this.renderPlannedTiles(
+      renderer,
+      graph,
+      index,
+      planOptions,
+      background
     )
-    metrics.cancelledJobs += this.cancelledJobs
-    this.cancelledJobs = 0
-    // A background tile that evicted one of the plan's own levels would render in circles.
-    if (background && this.backgroundSaturated) {
-      this.cancelledJobs += this.scheduler.discard((job) => job.priority === 'overscan')
-      dropBackgroundStages(planOptions)
-    }
-    // A stage is planned only once the previous one is done, so the plan is taken again after
-    // the frame's work to learn whether anything remains for the next frame, and to queue it.
-    // While moving, only the visible tiles are planned, and the frame does not re-plan.
-    const next = this.navigationActive ? plan : planTiles(this.tileCache, planOptions)
-    if (!this.navigationActive) this.scheduler.enqueue(next.jobs)
 
     const visible = planTiles(
       this.tileCache,
@@ -271,7 +277,8 @@ export class TiledSceneController {
       },
       true
     ).visible
-    const presentation = this.presentLevel(visible, renderer.pageId, level, index.bounds())
+    const bounds = index.bounds()
+    const visibleContent = bounds && intersectVisualBounds(bounds, viewport)
     canvas.save()
     // Snapped to device pixels, an exact tile lands texel on pixel and copies rather than samples.
     canvas.translate(
@@ -279,10 +286,17 @@ export class TiledSceneController {
       Math.round(renderer.panY * renderer.dpr) / renderer.dpr
     )
     canvas.scale(renderer.zoom, renderer.zoom)
+    const drawTransform =
+      showTransform && !this.navigationActive && visible.some(({ tile }) => !tile)
+    const presentation = drawTransform
+      ? drawTransformPreview(renderer, canvas, graph, index, visible, this.pictureCache)
+      : this.presentLevel(visible, renderer.pageId, level, visibleContent)
+    this.transformPage = transforming || drawTransform ? renderer.pageId : null
     drawPresentation(renderer, canvas, presentation)
     canvas.restore()
 
     const covered = presentation.exact.length === visible.length
+    if (covered) this.rememberOverview(renderer.pageId, level, viewport, bounds)
     emitTileFrameTrace({
       contentGeneration,
       metrics,
@@ -295,17 +309,7 @@ export class TiledSceneController {
       uncoveredContentAreaCount: presentation.uncoveredContent,
       covered
     })
-    const settledGenerationKey = `${navigationGeneration}:${contentGeneration}`
-    if (covered && !this.navigationActive && this.lastCoveredGeneration !== settledGenerationKey) {
-      this.lastCoveredGeneration = settledGenerationKey
-      emitTileCoverageComplete(
-        level,
-        contentGeneration,
-        navigationGeneration,
-        this.tileCache.size(),
-        this.tileCache.byteSize()
-      )
-    }
+    if (covered) this.reportCoverage(level, contentGeneration, navigationGeneration)
     const visiblePending = next.visible.some(
       ({ tile }) => tile?.contentGeneration !== contentGeneration
     )
@@ -321,11 +325,75 @@ export class TiledSceneController {
     }
   }
 
+  private renderPlannedTiles(
+    renderer: SkiaRenderer,
+    graph: SceneGraph,
+    index: RenderChunkIndex,
+    planOptions: TilePlanOptions,
+    background: boolean
+  ) {
+    const plan = planTiles(this.tileCache, planOptions)
+    this.scheduler.enqueue(plan.jobs)
+    const metrics = this.scheduler.runFrame(
+      (job, remainingMs) => this.executeJob(renderer, graph, index, job, remainingMs),
+      this.navigationActive ? NAVIGATION_TILE_BUDGET_MS : TILE_FRAME_BUDGET_MS,
+      this.navigationActive ? NAVIGATION_FIRST_TILE_LIMIT_MS : Number.POSITIVE_INFINITY
+    )
+    metrics.cancelledJobs += this.cancelledJobs
+    this.cancelledJobs = 0
+    // A background tile that evicted one of the plan's own levels would render in circles.
+    if (background && this.backgroundSaturated) {
+      this.cancelledJobs += this.scheduler.discard((job) => job.priority === 'overscan')
+      dropBackgroundStages(planOptions)
+    }
+    // A stage is planned only once the previous one is done, so the plan is taken again after
+    // the frame's work to learn whether anything remains for the next frame, and to queue it.
+    // While moving, only the visible tiles are planned, and the frame does not re-plan.
+    const next = this.navigationActive ? plan : planTiles(this.tileCache, planOptions)
+    if (!this.navigationActive) this.scheduler.enqueue(next.jobs)
+    return { metrics, next }
+  }
+
+  /** A fitted view can stand in for the whole page when memory is trimmed or the view zooms. */
+  private rememberOverview(
+    pageId: string,
+    level: number,
+    viewport: TileWorldBounds,
+    bounds: TileWorldBounds | null
+  ) {
+    if (
+      bounds &&
+      (this.pageOverview?.level !== level || this.pageOverview.bounds !== bounds) &&
+      viewport.minX <= bounds.minX &&
+      viewport.minY <= bounds.minY &&
+      viewport.maxX >= bounds.maxX &&
+      viewport.maxY >= bounds.maxY
+    ) {
+      this.pageOverview = {
+        level,
+        bounds,
+        keys: tileKeysForWorldBounds(pageId, level, bounds)
+      }
+    }
+  }
+
+  private reportCoverage(level: number, contentGeneration: number, navigationGeneration: number) {
+    const settledGenerationKey = `${navigationGeneration}:${contentGeneration}`
+    if (!this.navigationActive && this.lastCoveredGeneration !== settledGenerationKey) {
+      this.lastCoveredGeneration = settledGenerationKey
+      emitTileCoverageComplete(
+        level,
+        contentGeneration,
+        navigationGeneration,
+        this.tileCache.size(),
+        this.tileCache.byteSize()
+      )
+    }
+  }
+
   /**
-   * A level arrives whole: until every visible tile exists, those that do stay hidden behind
-   * the nearest level, which the zoom just rendered, or behind the page colour when a page is
-   * first shown, and the level is committed once they all exist, after which tiles present as
-   * they land.
+   * Sharpens a new level together where cached images cover the view. Elsewhere, a ready
+   * tile can already fill a hole while its neighbours are being drawn.
    */
   private presentLevel(
     visible: TilePlan['visible'],
@@ -336,21 +404,32 @@ export class TiledSceneController {
     if (this.committedLevel !== level && visible.every(({ tile }) => tile !== null)) {
       this.committedLevel = level
     }
-    const presented =
-      this.committedLevel === level ? visible : visible.map(({ key }) => ({ key, tile: null }))
-    return resolveVisible(this.tileCache, presented, pageId, level, content)
+    return resolveVisible(
+      this.tileCache,
+      visible,
+      pageId,
+      level,
+      content,
+      this.committedLevel !== level
+    )
   }
 
-  invalidate(): void {
+  private resetView(): void {
     this.cancelledJobs += this.scheduler.clear()
-    this.content.reset()
+    this.backgroundSaturated = false
     this.lastCoveredGeneration = ''
     this.lastLevel = null
     this.committedLevel = null
+    this.transformPage = null
+    this.pageOverview = null
     this.backgroundWaiting = false
     this.costs.clear()
     this.pictureCache.clear()
-    this.tileCache.clear()
+  }
+
+  invalidate(): void {
+    this.resetView()
+    this.content.reset()
   }
 
   destroy(): void {
@@ -370,25 +449,6 @@ export class TiledSceneController {
     )
   }
 
-  private prepareGeneration(
-    renderer: SkiaRenderer,
-    graph: SceneGraph,
-    contentGeneration: number,
-    navigationGeneration: number
-  ): void {
-    this.cancelledJobs += this.scheduler.setGeneration(navigationGeneration, contentGeneration)
-    this.content.sync(graph, renderer.pageId, contentGeneration, () => this.invalidate())
-  }
-
-  /**
-   * How far past its budget a frame's first job may run: a moving frame keeps its fallback
-   * rather than a dear tile, an idle one always makes progress, or a tile dearer than any limit
-   * would never render and its stage never end.
-   */
-  private firstJobLimit(): number {
-    return this.navigationActive ? NAVIGATION_FIRST_TILE_LIMIT_MS : Number.POSITIVE_INFINITY
-  }
-
   /**
    * The frame's plan options: the visible tiles and, while idle and the cache can hold them, the
    * background stages; queued jobs for other levels are discarded, and the cache counts the
@@ -399,14 +459,21 @@ export class TiledSceneController {
     pageId: string,
     index: RenderChunkIndex,
     level: number,
+    zooming: boolean,
     viewport: TileWorldBounds,
     contentGeneration: number,
     navigationGeneration: number
   ): { planOptions: TilePlanOptions; background: boolean } {
-    // Jobs planned at another level draw nothing the viewport shows now; a downsample is cheap
-    // and feeds the fallback at any level, so it stays.
+    // A moving zoom replans the newly exposed area. Background work resumes when input settles.
     const stages = tileStageLevels(level, index.bounds())
     const { pageBackdrop } = stages
+    if (
+      this.pageOverview &&
+      this.pageOverview.level !== level &&
+      this.pageOverview.level !== pageBackdrop?.level
+    ) {
+      for (const key of this.pageOverview.keys) this.tileCache.get(key)
+    }
     if (pageBackdrop) this.tileCache.touchLevel(pageId, pageBackdrop.level)
     // The last complete level is what a zoom stands on until the new one is whole: at a zoom
     // from fit there is no coarser page copy, and the levels a zoom passes through would
@@ -416,16 +483,21 @@ export class TiledSceneController {
     }
     this.cancelledJobs += this.scheduler.discard(
       (job) =>
-        job.kind !== 'downsample' &&
-        job.key.level !== level &&
-        job.key.level !== stages.backdrop &&
-        job.key.level !== pageBackdrop?.level
+        zooming ||
+        (this.navigationActive && job.priority === 'overscan') ||
+        (job.kind !== 'downsample' &&
+          job.key.level !== level &&
+          job.key.level !== stages.backdrop &&
+          job.key.level !== pageBackdrop?.level)
     )
+    const visibleContent = index.bounds()
+    const area = visibleContent && intersectVisualBounds(visibleContent, viewport)
+    let levels: number[] | undefined
     const planOptions: TilePlanOptions = {
       pageId,
       level,
       viewport,
-      overscanTiles: this.backgroundSaturated ? 0 : TILE_OVERSCAN,
+      overscanTiles: this.backgroundSaturated || this.navigationActive ? 0 : TILE_OVERSCAN,
       navigationGeneration,
       contentGeneration,
       estimateCost: (key) =>
@@ -437,7 +509,13 @@ export class TiledSceneController {
           key,
           this.navigationActive
         ),
-      globalFallbackAvailable: true
+      reuseFallback: zooming,
+      hasFallback: (key) => {
+        if (!this.navigationActive || !area || !intersectVisualBounds(tileWorldBounds(key), area))
+          return true
+        levels ??= this.tileCache.fallbackLevels(pageId, level)
+        return this.tileCache.findFallback(key, levels, area)?.complete === true
+      }
     }
     // Background stages wait for idle, a moving frame having only its budget to give, and for
     // the content to have been still a while, so an edit in progress rebuilds the visible tiles
@@ -446,7 +524,7 @@ export class TiledSceneController {
     const background = !this.navigationActive && !this.backgroundSaturated && quiet
     this.backgroundWaiting = !this.navigationActive && !this.backgroundSaturated && !quiet
     if (background) addBackgroundStages(planOptions, stages)
-    this.tileCache.watchLevels(plannedTileLevels(level, stages))
+    this.tileCache.watchLevels(pageId, plannedTileLevels(level, stages))
     return { planOptions, background }
   }
 

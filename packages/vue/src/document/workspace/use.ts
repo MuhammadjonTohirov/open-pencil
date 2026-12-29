@@ -91,6 +91,7 @@ export function useDocumentWorkspace<Item extends DocumentWorkspaceItem>(
     invalidate,
     clearPreviews: previews.clearPreviews,
     loadPreview: previews.loadPreview,
+    reloadPreview: previews.reloadPreview,
     previewDirective: previews.previewDirective,
     previewURL: previews.previewURL
   }

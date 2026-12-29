@@ -74,12 +74,14 @@ describe('saved document identity', () => {
     expect(source.hasWritableSource()).toBe(false)
 
     source.setFileHandle(makeWritableHandle('design.fig'))
+    expect(source.hasWritableSource()).toBe(false)
+    source.setFileHandle(makeWritableHandle('design.openpencil'))
     expect(source.hasWritableSource()).toBe(true)
   })
 
   test('a desktop document saves to its path in place', () => {
     const source = createDocumentSourceState()
-    source.setFilePath('/Users/me/design.fig')
+    source.setFilePath('/Users/me/design.openpencil')
     Reflect.set(globalThis, 'window', { __TAURI_INTERNALS__: {} })
     try {
       expect(source.hasWritableSource()).toBe(true)

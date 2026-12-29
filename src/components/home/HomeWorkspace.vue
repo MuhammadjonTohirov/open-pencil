@@ -26,6 +26,7 @@ import {
 } from '@/app/recent-files/workspace'
 import { useCredentialSettings } from '@/app/settings/credentials/preferences/use'
 import { openSettingsDialog } from '@/app/settings/dialog'
+import { openFileDialog } from '@/app/shell/menu/files'
 import { createStoredDocument } from '@/app/storage/workspace/create'
 import { activeStorageLocation, createStorageWorkspaceSource } from '@/app/storage/workspace/source'
 import { openStorageDocumentInNewTab } from '@/app/tabs'
@@ -35,6 +36,7 @@ import {
   CloudTrashSection,
   CloudWorkspaceSection
 } from '@/components/cloud/integration'
+import CommunityResources from '@/components/figma-community/CommunityResources.vue'
 import DocumentDeleteDialog from '@/components/home/document/DocumentDeleteDialog.vue'
 import DocumentEntry from '@/components/home/document/DocumentEntry.vue'
 import { ofKind, type DocumentKindFilter } from '@/components/home/document/filter'
@@ -48,7 +50,7 @@ import AppButton from '@/components/ui/button/AppButton.vue'
 import IconButton from '@/components/ui/button/IconButton.vue'
 
 const emit = defineEmits<{ 'new-document': [kind: DocumentKind] }>()
-const { locale, storage, files, common, settings, credentials } = useI18n()
+const { locale, storage, files, common, settings, credentials, menu } = useI18n()
 const view = useLocalStorage<'grid' | 'list'>('open-pencil:home-files-view', 'grid')
 /** Which kind of file Home lists, as Figma's file filter picks; a file of unknown kind shows in all. */
 const kindFilter = useLocalStorage<DocumentKindFilter>('open-pencil:home-files-kind', 'all')
@@ -251,6 +253,7 @@ function formattedDate(updatedAt: string): string {
       />
     </template>
     <HomeSearchActions
+      v-if="places.location.value.kind !== 'figma-community'"
       v-model="query"
       :destination="newDesignTarget?.label ?? null"
       :creating-disabled="places.settling.value"
@@ -262,6 +265,15 @@ function formattedDate(updatedAt: string): string {
     <RecoverySection :view="view" :snapshots="filteredRecoverable" />
     <!-- Nothing until Cloud says which workspace Home opens on. -->
     <template v-if="places.settling.value" />
+    <section v-else-if="places.location.value.kind === 'figma-community'" class="max-w-4xl">
+      <header class="mb-4 flex items-center justify-between gap-2">
+        <h2 class="text-base font-semibold">{{ menu.communityFiles }}</h2>
+        <AppButton variant="outline" @click="openFileDialog">
+          <icon-lucide-folder-open class="size-3.5" />{{ menu.openDownloadedFile }}
+        </AppButton>
+      </header>
+      <CommunityResources kind="file" />
+    </section>
     <CloudWorkspaceSection
       v-else-if="places.workspace.value && places.serverId.value"
       :server-id="places.serverId.value"

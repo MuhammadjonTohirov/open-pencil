@@ -3,7 +3,7 @@ import { computed, effectScope, ref, shallowRef, watch } from 'vue'
 
 import { resolveEditorProfile, type Editor } from '@open-pencil/core'
 import { isFigPagePending } from '@open-pencil/core/io/formats/fig'
-import { createLinter, type LintConfig, type LintFixRequest } from '@open-pencil/core/lint'
+import { allRules, createLinter, type LintConfig, type LintFixRequest } from '@open-pencil/core/lint'
 
 import type { AppEditorState } from '@/app/editor/session/types'
 import { appPreferences, type DesignCheckPreset } from '@/app/settings/preferences/store'
@@ -26,9 +26,13 @@ export interface DesignCheckSnapshot {
 }
 
 function linterConfig(preset: DesignCheckPreset, disabledRules: readonly string[]): LintConfig {
+  // This local desktop flavor suppresses style heuristics. The stock app/CLI and
+  // the orthogonal missing-font/resource notices retain their normal behavior.
+  const quiet = import.meta.env.VITE_OPENPENCIL_NAV_DIAGNOSTICS === '1'
+  const rules = quiet ? [...Object.keys(allRules), ...disabledRules] : disabledRules
   return {
     extends: preset,
-    rules: Object.fromEntries(disabledRules.map((rule) => [rule, 'off' as const]))
+    rules: Object.fromEntries(rules.map((rule) => [rule, 'off' as const]))
   }
 }
 

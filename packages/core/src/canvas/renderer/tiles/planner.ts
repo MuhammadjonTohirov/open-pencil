@@ -21,7 +21,9 @@ export interface TilePlanOptions {
   navigationGeneration: number
   contentGeneration: number
   estimateCost: (key: TileKey) => number
-  globalFallbackAvailable?: boolean
+  hasFallback?: (key: TileKey) => boolean
+  /** A changing zoom presents cached coverage until its scale pauses. */
+  reuseFallback?: boolean
   /**
    * A coarser level rendered around the viewport once the visible level and its overscan are
    * complete, so zooming out has scaled tiles to show where the visible level has none.
@@ -135,18 +137,24 @@ function planVisibleJobs(options: TilePlanOptions, visible: TilePlan['visible'])
   const jobs: TileJob[] = []
   for (const { key, tile } of visible) {
     if (tile?.contentGeneration === options.contentGeneration) continue
+    const fallbackAvailable = tile !== null || options.hasFallback?.(key) === true
+    if (options.reuseFallback && fallbackAvailable) continue
     jobs.push({
       key,
       navigationGeneration: options.navigationGeneration,
       contentGeneration: options.contentGeneration,
-      priority: tile || options.globalFallbackAvailable ? 'visible' : 'mandatory',
-      fallbackAvailable: tile !== null || options.globalFallbackAvailable === true,
+      priority: fallbackAvailable ? 'visible' : 'mandatory',
+      fallbackAvailable,
       estimatedCost: options.estimateCost(key)
     })
   }
+  return nearestFirst(jobs, options.viewport)
+}
+
+function nearestFirst(jobs: TileJob[], viewport: TileWorldBounds): TileJob[] {
   // Centre out, so what the eye rests on appears first.
-  const centreX = (options.viewport.minX + options.viewport.maxX) / 2
-  const centreY = (options.viewport.minY + options.viewport.maxY) / 2
+  const centreX = (viewport.minX + viewport.maxX) / 2
+  const centreY = (viewport.minY + viewport.maxY) / 2
   const distance = (key: TileKey) => {
     const bounds = tileWorldBounds(key)
     return Math.hypot(
@@ -176,7 +184,7 @@ function planAreaJobs(
       estimatedCost: options.estimateCost(key)
     })
   }
-  return jobs
+  return nearestFirst(jobs, options.viewport)
 }
 
 function planRingJobs(

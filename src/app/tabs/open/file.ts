@@ -8,12 +8,13 @@ import { nextFrame } from '@open-pencil/vue/shared/frame'
 
 import { documentAssetReader } from '@/app/document/io/assets'
 import { readFigDocument } from '@/app/document/io/fig'
-import { isFigArchiveName } from '@/app/document/io/names'
+import { isFigArchiveName, isOpenPencilName } from '@/app/document/io/names'
+import { readNativeDocument } from '@/app/document/io/openpencil'
 import type { DocumentSourceIdentity } from '@/app/document/io/types'
 import { appIcons } from '@/app/editor/icons/provider'
 import type { EditorStore } from '@/app/editor/session'
 import { createFileOpenCoordinator } from '@/app/tabs/open/coordinator'
-import { refreshOpenedFigCover, watchOpenedFigCover } from '@/app/tabs/open/cover'
+import { hasNativeFileCover, watchOpenedFileCover } from '@/app/tabs/open/cover'
 import { findTabByFileIdentity } from '@/app/tabs/open/identity'
 import {
   failPreparation,
@@ -25,6 +26,7 @@ import { getTabForStore, getTabsSnapshot, switchTab } from '@/app/tabs/state'
 
 const io = new IORegistry(BUILTIN_IO_FORMATS)
 const fileOpenCoordinator = createFileOpenCoordinator()
+export const openingDocumentPath = fileOpenCoordinator.pathFor
 
 function isDOMImportFile(file: File): boolean {
   return /\.(html?|xhtml)$/i.test(file.name)
@@ -41,6 +43,8 @@ export interface OpenedWebPage {
 }
 
 export interface OpenInTabOptions {
+  /** The page this window was showing before its webview reloaded. */
+  resumePageId?: string
   /** The file the browser granted, which saving writes back to. */
   handle?: FileSystemFileHandle
   /** Where the file lives: a desktop path, or the address a browser document came from. */
@@ -60,7 +64,7 @@ export interface OpenInTabOptions {
  */
 export async function openFileInNewTab(
   file: File,
-  { handle, path, webPage, signal }: OpenInTabOptions = {}
+  { handle, path, webPage, signal, resumePageId }: OpenInTabOptions = {}
 ): Promise<EditorStore> {
   const domImport = webPage !== undefined || isDOMImportFile(file)
   const identity: DocumentSourceIdentity = {
@@ -78,10 +82,7 @@ export async function openFileInNewTab(
     const existing = await findTabByFileIdentity(getTabsSnapshot(), identity)
     if (existing) {
       switchTab(existing.id)
-      if (path && isFigArchiveName(path)) {
-        watchOpenedFigCover(path, existing.store)
-        refreshOpenedFigCover(path, existing.store)
-      }
+      watchOpenedFileCover(path, existing.store)
       return { kind: 'existing' as const, store: existing.store }
     }
 
@@ -125,7 +126,11 @@ export async function openFileInNewTab(
     const isFig = isFigArchiveName(file.name)
     let imported: SceneGraph
     let sourceFormat: string
-    if (isFig) {
+    if (isOpenPencilName(file.name)) {
+      load.update({ phase: 'decoding', detail: file.name })
+      imported = await readNativeDocument(file, handle ?? path, load.signal)
+      sourceFormat = 'openpencil'
+    } else if (isFig) {
       load.update({ phase: 'decoding', detail: file.name })
       imported = await readFigDocument(file, load.signal)
       sourceFormat = 'fig'
@@ -143,16 +148,15 @@ export async function openFileInNewTab(
       sourceFormat = result.sourceFormat
     }
 
+    const hasCover = await hasNativeFileCover(path)
     await showImportedGraph(
       store,
       imported,
-      () => {
-        store.setDocumentSource(file.name, sourceFormat, handle, path)
-        if (isFig && path) watchOpenedFigCover(path, store)
-      },
-      load
+      () => store.setDocumentSource(file.name, sourceFormat, handle, path),
+      load,
+      resumePageId
     )
-    if (isFig && path) refreshOpenedFigCover(path, store)
+    watchOpenedFileCover(path, store, hasCover)
     completion.resolve(undefined)
     succeeded = true
     return store

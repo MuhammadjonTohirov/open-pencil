@@ -9,9 +9,10 @@ import { playIslandRoots } from '#core/editor/play/islands'
 import type { EditorState } from '#core/editor/types'
 import { resolveEditorProfile } from '#core/editor/views/profile'
 import type { EditorProfile } from '#core/editor/views/types'
-import { emitNavigationTrace } from '#core/profiler'
+import { emitNavigationTrace, navigationTraceEnabled } from '#core/profiler'
 
 import { drawChromePass, drawLabelPass, drawOverlayPass } from './overlay-pass'
+import { clearNodePictures } from './state'
 import { hasTransientPreviews, renderPageWithPreviews } from './transient-previews'
 import { computeContentBounds } from './visual-bounds'
 
@@ -72,22 +73,22 @@ export function renderFromEditorState(
   interactive = false
 ): void {
   const previewMode = r.images.previews.enabled && needsImagePreviews(graph)
-  if (
-    r.images.memoryGraph !== graph ||
-    r.viewportImageRendering !== previewMode ||
-    (previewMode && r.images.memoryPage !== state.currentPageId)
-  ) {
+  if (r.images.memoryGraph !== graph || r.viewportImageRendering !== previewMode) {
     r.invalidateAllPictures()
     r.images.cache.clear()
-    // Previews of another document hold its encoded images, which a document without
-    // previews would otherwise keep alive.
     if (r.images.memoryGraph !== graph) {
       r.images.previews.release()
       r.images.fillUsers.clear()
     }
     r.images.memoryGraph = graph
-    r.images.memoryPage = state.currentPageId
+  } else if (previewMode && r.images.memoryPage !== state.currentPageId) {
+    // Release the previous page's decoded images and recordings that can hold them. Its
+    // finished raster tiles are independent of those images and stay under the shared budget.
+    clearNodePictures(r)
+    r.invalidateScenePicture()
+    r.images.cache.clear()
   }
+  r.images.memoryPage = state.currentPageId
   r.viewportImageRendering = previewMode
   r.dpr = dpr
   r.panX = state.panX
@@ -240,20 +241,24 @@ function drawAboveScene(
   graph: SceneGraph,
   selectedIds: Set<string>,
   overlays: RenderOverlays,
-  sceneVersion: number
-): void {
+  sceneVersion: number,
+  timing: boolean
+): number {
+  const labelStart = timing ? now() : 0
   canvas.save()
   canvas.scale(r.dpr, r.dpr)
   r.labelCache.update(graph, r.pageId, sceneVersion, graph.positionPreviewVersion)
   r.statusLabels = []
   if (!overlays.playing) drawLabelPass(r, canvas, graph, selectedIds, overlays)
   canvas.restore()
+  const labelMs = timing ? now() - labelStart : 0
 
   canvas.save()
   canvas.scale(r.dpr, r.dpr)
   if (!overlays.playing) drawOverlayPass(r, canvas, graph, selectedIds, overlays, sceneVersion)
   drawChromePass(r, canvas, graph, selectedIds, overlays)
   canvas.restore()
+  return labelMs
 }
 
 export function render(
@@ -309,6 +314,9 @@ export function render(
     interactive
   )
 
+  const timing = navigationTraceEnabled()
+  const sceneStart = timing ? now() : 0
+  let renderPath = 'none'
   if (layer !== 'overlays') {
     // Drawn directly, the whole scene is on screen this frame.
     if (requiresUncachedSceneRender) {
@@ -321,15 +329,23 @@ export function render(
     p.beginPhase('render:scene')
     if (layer === 'scene' && !requiresUncachedSceneRender) {
       // The scene layer is tiles, idle or moving; the whole-scene picture serves one canvas.
-      const tiled = r.tiledScene.renderFrame(r, canvas, graph, sceneVersion, r.navigationGeneration)
+      const tiled = r.tiledScene.renderFrame(
+        r,
+        canvas,
+        graph,
+        sceneVersion,
+        r.navigationGeneration,
+        overlays.transforming
+      )
       r.tiledScenePending = tiled.pending
       r.tiledSceneBackgroundPending = tiled.backgroundPending
       r.tiledSceneCovered = tiled.covered
-      p.setScenePictureMode('hit', tiled.covered ? 'tiled' : 'tiled-fallback')
+      renderPath = tiled.covered ? 'tiled' : 'tiled-fallback'
+      p.setScenePictureMode('hit', renderPath)
     } else {
       canvas.translate(r.panX, r.panY)
       canvas.scale(r.zoom, r.zoom)
-      renderSceneContent(
+      renderPath = renderSceneContent(
         r,
         canvas,
         graph,
@@ -345,7 +361,13 @@ export function render(
     canvas.restore()
   }
 
-  if (layer !== 'scene') drawAboveScene(r, canvas, graph, selectedIds, overlays, sceneVersion)
+  const sceneMs = timing && layer !== 'overlays' ? now() - sceneStart : 0
+  const overlayStart = timing ? now() : 0
+  const labelMs =
+    layer !== 'scene'
+      ? drawAboveScene(r, canvas, graph, selectedIds, overlays, sceneVersion, timing)
+      : 0
+  const overlayMs = timing && layer !== 'scene' ? Math.max(0, now() - overlayStart - labelMs) : 0
 
   p.beginPhase('render:flush')
   const { duration: flushDuration } = measure(() => r.surface.flush())
@@ -361,6 +383,16 @@ export function render(
     panY: r.panY,
     zoom: r.zoom,
     flushMs: flushDuration,
+    sceneMs,
+    labelMs,
+    overlayMs,
+    renderPath,
+    wheelGate: 'not-wheel',
+    compactTitles: r.compactCanvasTitles,
+    hiddenTitles: layer === 'scene' ? 0 : r.hiddenCanvasTitles,
+    viewportWidth: r.viewportWidth,
+    viewportHeight: r.viewportHeight,
+    dpr: r.dpr,
     nodes: r.drawCounts.nodes,
     culledNodes: r.drawCounts.culled
   })
@@ -375,7 +407,7 @@ function renderSceneContent(
   canUsePicture: boolean,
   cacheMissReason: string,
   requiresUncachedSceneRender: boolean
-): void {
+): 'picture' | 'live' | 'record' {
   const p = r.profiler
   if (canUsePicture) {
     p.setScenePictureMode('hit')
@@ -386,22 +418,25 @@ function renderSceneContent(
       p.setScenePictureDrawTime(duration)
     }
     p.endPhase('render:drawPicture')
-  } else if (requiresUncachedSceneRender) {
+    return 'picture'
+  }
+  if (requiresUncachedSceneRender) {
     p.setScenePictureMode('volatile', cacheMissReason)
     r.drawCounts.nodes = 0
     r.drawCounts.culled = 0
     p.beginPhase('render:volatile')
     renderPageChildren(r, canvas, graph, overlays)
     p.endPhase('render:volatile')
-  } else {
-    p.setScenePictureMode('record', cacheMissReason)
-    r.drawCounts.nodes = 0
-    r.drawCounts.culled = 0
-    p.beginPhase('render:recordPicture')
-    const { duration } = measure(() => recordScenePicture(r, canvas, graph, sceneVersion))
-    p.setScenePictureRecordTime(duration)
-    p.endPhase('render:recordPicture')
+    return 'live'
   }
+  p.setScenePictureMode('record', cacheMissReason)
+  r.drawCounts.nodes = 0
+  r.drawCounts.culled = 0
+  p.beginPhase('render:recordPicture')
+  const { duration } = measure(() => recordScenePicture(r, canvas, graph, sceneVersion))
+  p.setScenePictureRecordTime(duration)
+  p.endPhase('render:recordPicture')
+  return 'record'
 }
 
 function renderPageChildren(

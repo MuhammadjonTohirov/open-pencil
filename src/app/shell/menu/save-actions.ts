@@ -50,6 +50,9 @@ export function createSaveMenuActions() {
         hasUnsavedChanges: () => store.hasUnsavedChanges()
       })
     }),
+    'export-document-fig': onDocument((store) => {
+      void saveWithFeedback(() => store.exportFigDocument())
+    }),
     'save-to': onDocument((store) => void openSaveTo(store)),
     'save-version': onDocument((store) => openVersionDialog(store)),
     'version-history': onDocument((store) => openVersionHistory(store))

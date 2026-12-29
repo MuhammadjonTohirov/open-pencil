@@ -13,7 +13,7 @@ import {
 import { stringToGuid } from '@open-pencil/kiwi/fig/guid'
 import type { SceneGraph, SceneNode } from '@open-pencil/scene-graph'
 import { isGeneratedFrame } from '@open-pencil/scene-graph/generated'
-import { computeImageHash } from '@open-pencil/scene-graph/images'
+import { computeImageHashAsync } from '@open-pencil/scene-graph/images'
 import { siblingOrderKeys } from '@open-pencil/scene-graph/order-keys'
 import type { GUID } from '@open-pencil/scene-graph/primitives'
 import { ownsSlotContent } from '@open-pencil/scene-graph/slots'
@@ -441,11 +441,12 @@ async function buildPatch(
   // Serializing reads the document and writes nothing to it, so the records come from it directly.
   const graph = source
   const plan = planRecords(graph, changes, archived)
+  const archiveRecordIds = new Set(info.recordIds)
   const setup = await prepareFigExport(graph, runtime, {
     nextLocalId: info.nextLocalId,
-    blobs: Array.from({ length: info.blobCount }, () => new Uint8Array(0)),
+    archiveBlobCount: info.blobCount,
     recordOwners: archived.byGuid,
-    archiveRecordIds: info.recordIds,
+    archiveRecordIds,
     archiveResourceIds: changes.resourceIds,
     withoutComments
   })
@@ -468,6 +469,7 @@ async function buildPatch(
     info,
     archived.byGuid,
     records,
+    archiveRecordIds,
     baselineWriter(info)
   )
   return {
@@ -496,12 +498,14 @@ export function archiveImagesNamedForFigma(graph: SceneGraph): Promise<boolean> 
   if (!archive) return Promise.resolve(true)
   let checked = archiveImagesChecked.get(archive)
   if (!checked) {
-    checked = archive.info().then(({ imageHashes }) =>
-      imageHashes.every((name) => {
+    checked = archive.info().then(async ({ imageHashes }) => {
+      // One image in flight bounds native digest memory even for image-heavy documents.
+      for (const name of imageHashes) {
         const bytes = graph.images.get(name)
-        return !bytes || computeImageHash(bytes) === name
-      })
-    )
+        if (bytes && (await computeImageHashAsync(bytes)) !== name) return false
+      }
+      return true
+    })
     archiveImagesChecked.set(archive, checked)
   }
   return checked
@@ -514,11 +518,11 @@ export function archiveImagesNamedForFigma(graph: SceneGraph): Promise<boolean> 
  * not come from an archive, or changed in a way this path does not write. The archive streams
  * from where it is held, its unchanged images never copied into the page.
  */
-export async function writePatchedFigFile(
+export async function prepareArchivePatch(
   source: SceneGraph,
   runtime: FigNodeChangeExportRuntime,
   options: FigFileExtrasOptions = {}
-): Promise<ReadableStream<Uint8Array> | null> {
+) {
   const archive = figArchive(source)
   const changes = archiveChanges(source)
   const loaded = archiveRecords(source)
@@ -538,6 +542,17 @@ export async function writePatchedFigFile(
   }
   if (!built) return null
   const imageNames = nameImagesForFigma(built.patch.records, built.graph.images)
+  return { archive, info, built, imageNames }
+}
+
+export async function writePatchedFigFile(
+  source: SceneGraph,
+  runtime: FigNodeChangeExportRuntime,
+  options: FigFileExtrasOptions = {}
+): Promise<ReadableStream<Uint8Array> | null> {
+  const prepared = await prepareArchivePatch(source, runtime, options)
+  if (!prepared) return null
+  const { archive, info, built, imageNames } = prepared
   const extras = await figFileExtras(built.graph, imageNames, options)
   const archivedImages = new Set(info.imageHashes.map((hash) => `images/${hash}`))
   return archive.patch(built.patch, {

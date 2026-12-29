@@ -42,3 +42,16 @@ test('a page that cannot be shown stays in and fails its preparation as a render
   expect(store.state.preparation).toBeNull()
   expect(toast.toasts.value.map((entry) => entry.variant)).toEqual(['error'])
 })
+
+test('cancelling an open drops navigation that was waiting for that document', async () => {
+  const store = createEditorStore()
+  const original = store.state.currentPageId
+  const next = store.graph.addPage('Other').id
+  const open = store.preparationController.begin({ kind: 'document-open' })
+  const switching = store.switchPage(next)
+  open.cancel('user')
+  await switching
+  expect(store.state.currentPageId).toBe(original)
+  expect(store.state.preparation).toBeNull()
+  store.dispose()
+})

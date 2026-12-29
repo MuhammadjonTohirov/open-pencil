@@ -56,6 +56,9 @@ export function drawLabelPass(
   overlays?: RenderOverlays
 ): void {
   const profiler = r.profiler
+  r.hiddenCanvasTitles = 0
+  r.canvasTitleSelection = selectedIds
+  r.canvasTitleHover = overlays?.hoveredNodeId ?? null
   profiler.beginPhase('render:frameTitles')
   drawFrameTitles(r, canvas, graph, selectedIds, overlays)
   profiler.endPhase('render:frameTitles')

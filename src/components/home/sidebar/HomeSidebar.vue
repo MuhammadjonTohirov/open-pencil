@@ -9,7 +9,7 @@ import {
 } from 'reka-ui'
 import { computed } from 'vue'
 
-import { useCloudMessages } from '@open-pencil/vue/i18n'
+import { useCloudMessages, useMenuMessages } from '@open-pencil/vue/i18n'
 
 import AccountAvatar from '@/components/presence/AccountAvatar.vue'
 import IconButton from '@/components/ui/button/IconButton.vue'
@@ -66,6 +66,7 @@ const emit = defineEmits<{
 const ui = sideList()
 const menuUI = menu()
 const t = useCloudMessages()
+const menuMessages = useMenuMessages()
 const isActive = (location: HomeLocation) =>
   active.kind === location.kind && active.id === location.id
 const workspaceLocations = computed(() =>
@@ -87,6 +88,15 @@ const workspaceLocations = computed(() =>
       >
         <icon-lucide-clock :class="ui.icon()" />
         <span :class="ui.label()">{{ t.homeRecent }}</span>
+      </button>
+      <button
+        type="button"
+        :class="ui.item()"
+        :data-active="active.kind === 'figma-community'"
+        @click="emit('select', { kind: 'figma-community', id: 'figma-community' })"
+      >
+        <icon-lucide-globe :class="ui.icon()" />
+        <span :class="ui.label()">{{ menuMessages.communityFiles }}</span>
       </button>
     </div>
 

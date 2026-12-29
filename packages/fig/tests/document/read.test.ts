@@ -137,3 +137,34 @@ test('reads a saved NaN or Infinity as a missing value, except where Figma saves
   })
   expect(card?.strokes.map((stroke) => stroke.weight)).toEqual([1])
 })
+
+test('keeps layer placement finite when a saved size or transform contains invalid numbers', async () => {
+  const records: NodeChange[] = [
+    { guid: guid(1), type: 'DOCUMENT', phase: 'CREATED' },
+    {
+      guid: guid(2),
+      type: 'CANVAS',
+      phase: 'CREATED',
+      parentIndex: { guid: guid(1), position: 'a' }
+    },
+    {
+      guid: guid(3),
+      type: 'BOOLEAN_OPERATION',
+      phase: 'CREATED',
+      parentIndex: { guid: guid(2), position: 'a' },
+      size: { x: Number.NaN, y: 24 },
+      transform: { m00: Number.NaN, m01: 0, m02: 37, m10: 0, m11: 1, m12: Infinity }
+    }
+  ]
+  const { graph, sources } = materializeFigArchive(await figArchiveOf(records), {})
+  const pageId = sources.get('1:2')
+  if (!pageId) throw new Error('Missing page')
+  expect(graph.getChildren(pageId)[0]).toMatchObject({
+    x: 37,
+    y: 0,
+    width: 0,
+    height: 24,
+    rotation: 0,
+    flipX: false
+  })
+})

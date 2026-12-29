@@ -19,6 +19,7 @@ const actions = new Proxy({} as CanvasMenuSources['actions'], { get: () => noop 
 const sources: CanvasMenuSources = {
   editor: {} as Editor,
   actions,
+  openPlugins: noop,
   commandMenuItem: (id: EditorCommandId) => ({ id, label: id, action: noop }),
   layerEntries: [
     { id: 'selection.duplicate', label: 'duplicate' },
@@ -57,13 +58,15 @@ describe('buildCanvasMenu', () => {
       '—',
       'group',
       '—',
-      'copyPasteAs>'
+      'copyPasteAs>',
+      '—',
+      'plugins'
     ])
   })
 
   test('without a selection the clipboard needs one and Copy/Paste as is left out', () => {
     const entries = buildCanvasMenu({ ...state, hasSelection: false, target: 'canvas' }, sources)
-    expect(outline(entries).at(-1)).toBe('group')
+    expect(outline(entries).slice(-3)).toEqual(['group', '—', 'plugins'])
     const disabled = entries.filter((entry) => !entry.separator && entry.disabled)
     expect(disabled.map((entry) => !entry.separator && entry.label)).toEqual([
       'copy',
@@ -74,7 +77,14 @@ describe('buildCanvasMenu', () => {
 
   test('an image offers Convert to vector', () => {
     const entries = buildCanvasMenu({ ...state, canVectorizeImage: true, target: 'layer' }, sources)
-    expect(outline(entries).slice(-4)).toEqual(['—', 'convertToVector', '—', 'copyPasteAs>'])
+    expect(outline(entries).slice(-6)).toEqual([
+      '—',
+      'convertToVector',
+      '—',
+      'copyPasteAs>',
+      '—',
+      'plugins'
+    ])
   })
 
   test('a selected guide offers only its removal', () => {

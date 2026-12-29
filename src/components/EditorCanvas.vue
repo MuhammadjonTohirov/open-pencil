@@ -28,6 +28,7 @@ import { useCanvasStatusLabels } from '@open-pencil/vue/canvas/statuses'
 import { useCanvas } from '@open-pencil/vue/canvas/surface'
 import { useTextEdit } from '@open-pencil/vue/canvas/text-edit'
 import { toolCursor } from '@open-pencil/vue/editor/tool-cursor'
+import { useMenuMessages } from '@open-pencil/vue/i18n'
 import { autoLayoutValueAnchor, type AutoLayoutValueField } from '@open-pencil/vue/shared/input'
 
 import { useAIChat } from '@/app/ai/chat/use'
@@ -55,15 +56,27 @@ import { floatingSurface } from '@/theme/overlay'
 import CanvasMenu from './canvas/CanvasMenu.vue'
 import CanvasLabelEditor from './canvas/labels/CanvasLabelEditor.vue'
 import { canvasLabelPresentation } from './canvas/labels/presentation'
+import StutterDiagnostics from './canvas/StutterDiagnostics.vue'
+import CommunityResources from './figma-community/CommunityResources.vue'
 import NumberField from './inputs/NumberField.vue'
+import AppDialog from './ui/dialog/AppDialog.vue'
 
 const { paneId } = defineProps<{
   paneId?: string
 }>()
 
 const store = useEditorStore()
+const pluginsOpen = ref(false)
+const pluginMessages = useMenuMessages()
+function openIconPicker() {
+  pluginsOpen.value = false
+  store.state.iconPickerOpen = true
+}
 const sceneCanvasRef = ref<HTMLCanvasElement | null>(null)
 const canvasRef = ref<HTMLCanvasElement | null>(null)
+const stutterDiagnostics = import.meta.env.VITE_OPENPENCIL_NAV_DIAGNOSTICS === '1'
+const compactCanvasTitles = ref(stutterDiagnostics)
+watch(compactCanvasTitles, () => store.requestRepaint())
 
 const isActivePane = computed(() => !paneId || store.activePaneId.value === paneId)
 const followView = useFollowView(useTemplateRef<HTMLElement>('area'))
@@ -148,6 +161,7 @@ const {
     )
   },
   getOverlayObstacles: () => canvasOverlayObstacles(canvasRef.value),
+  getCompactCanvasTitles: () => compactCanvasTitles.value,
   shouldSuspendRender,
   getRenderState,
   onViewportResize
@@ -335,6 +349,10 @@ const cursor = computed(() =>
           :style="{ cursor }"
           class="absolute inset-0 block size-full touch-none outline-none"
         />
+        <StutterDiagnostics
+          v-if="stutterDiagnostics && isActivePane"
+          v-model:compact="compactCanvasTitles"
+        />
         <PlayIslands :view="paneView" :drawn="drawnView" :canvas="canvasRef" />
         <AppDropOverlay :visible="isDraggingOver" />
         <IssueMarkerTooltip :marker="hoveredIssueMarker" :canvas="canvasRef" />
@@ -409,7 +427,15 @@ const cursor = computed(() =>
     </AppContextMenuTrigger>
 
     <ContextMenuPortal>
-      <CanvasMenu :target="contextTarget" />
+      <CanvasMenu :target="contextTarget" @plugins="pluginsOpen = true" />
     </ContextMenuPortal>
   </AppContextMenuRoot>
+  <AppDialog
+    v-model:open="pluginsOpen"
+    :heading="pluginMessages.plugins"
+    :description="pluginMessages.pluginListings"
+    size="md"
+  >
+    <CommunityResources kind="plugin" @insert-icon="openIconPicker" />
+  </AppDialog>
 </template>

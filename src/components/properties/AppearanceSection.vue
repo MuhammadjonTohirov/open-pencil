@@ -42,6 +42,8 @@ function blendModeGroups(value: BlendMode | typeof MIXED) {
       node,
       isMulti,
       active,
+      hasVectorCornerRadius,
+      vectorCornerRadiusValue,
       hasCornerRadius,
       cornerRadiusDisabled,
       splitsCorners,
@@ -118,6 +120,24 @@ function blendModeGroups(value: BlendMode | typeof MIXED) {
           >
             <template #icon>
               <icon-lucide-blend class="size-3" />
+            </template>
+          </NumberField>
+        </PanelFieldGroup>
+      </PanelGrid>
+
+      <PanelGrid v-if="hasVectorCornerRadius" :columns="2" class="mt-1.5">
+        <PanelFieldGroup :label="panels.radius">
+          <NumberField
+            data-property="vectorCornerRadius"
+            :aria-label="panels.radius"
+            :model-value="vectorCornerRadiusValue"
+            :min="0"
+            @update:model-value="actions.updateVectorRadius"
+            @commit="actions.commitVectorRadius"
+            @cancel="actions.cancelVectorRadius"
+          >
+            <template #icon>
+              <icon-lucide-square-round-corner class="size-3" />
             </template>
           </NumberField>
         </PanelFieldGroup>

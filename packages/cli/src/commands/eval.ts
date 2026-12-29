@@ -7,7 +7,7 @@ import { errorMessage } from '@open-pencil/std/errors'
 import { isAppMode, requireFile, rpc } from '#cli/app/client'
 import { appPageTargetRPCArgs, pageOptions } from '#cli/app/target'
 import { printError } from '#cli/format'
-import { documentWriteOptions, editDocument, writeFigDocument } from '#cli/headless'
+import { documentWriteOptions, editDocument, writeDesignDocument } from '#cli/headless'
 import { openHeadlessFigma } from '#cli/tool-data'
 
 function printResult(value: unknown, json: boolean) {
@@ -83,7 +83,7 @@ export default defineCommand({
       const outPath = args.output ? args.output : file
       // A script's edits that nothing read yet are laid out before saving, as Figma saves them.
       flushPendingLayout(graph)
-      await writeFigDocument(graph, outPath)
+      await writeDesignDocument(graph, outPath)
       if (!args.quiet) {
         console.error(`Written to ${outPath}`)
       }

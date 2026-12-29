@@ -41,6 +41,7 @@ import UsageStatsPrompt from '@/components/sharing/UsageStatsPrompt.vue'
 import AppShell from '@/components/shell/AppShell.vue'
 import AppToaster from '@/components/shell/AppToaster.vue'
 import VoiceCallAudio from '@/components/voice-call/VoiceCallAudio.vue'
+import { IS_TAURI } from '@/constants'
 
 const { updates, locale } = useI18n()
 const router = useRouter()
@@ -63,6 +64,15 @@ useAutosaveFeedback()
 useRestartApprovals()
 useWebUpdates()
 startRecoverySession()
+if (IS_TAURI) {
+  useEventListener(document, 'visibilitychange', () => {
+    if (document.visibilityState === 'hidden') {
+      void prepareForReload().catch((error: unknown) =>
+        console.warn('[Recovery] Could not keep the hidden workspace:', error)
+      )
+    }
+  })
+}
 useEventListener(window, 'pagehide', () => {
   void prepareForReload()
   endRecoverySession()

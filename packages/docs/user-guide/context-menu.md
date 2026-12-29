@@ -6,6 +6,13 @@ description: Right-click context menu actions in OpenPencil — clipboard, z-ord
 # Context Menu
 
 Right-click on the canvas to open the context menu. If you right-click on a node, it is selected first. Right-clicking on empty canvas clears the selection.
+
+## Plugins
+
+Choose **Plugins** to see recently opened and featured plugins. Type a name or publisher to filter the list. Choose **Search Figma Community** to search the full plugin directory. Selecting a plugin opens its Figma listing. Plugins from the directory run in Figma. The **Insert Icon…** button beside Iconify opens OpenPencil’s icon picker and inserts artwork into the current document.
+
+To browse design files, open **Community files** in the Home sidebar. Choose **Open downloaded file…** to edit a local `.fig` copy in OpenPencil.
+
 ## Copy/Paste as
 
 The **Copy/Paste as** submenu offers additional clipboard formats for the selected node(s):

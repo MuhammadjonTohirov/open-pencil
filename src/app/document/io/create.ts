@@ -87,7 +87,7 @@ export function createDocumentIOActions(
     setStorageDocumentSource: sourceActions.setStorageDocumentSource,
     setPlannedFilePath: sourceActions.setPlannedFilePath,
     saveFigFileToPath: sourceActions.saveFigFileToPath,
-    saveFigFileCopy: sourceActions.saveFigFileCopy,
+    saveDocumentCopy: sourceActions.saveDocumentCopy,
     saveFigFileToStorage: sourceActions.saveFigFileToStorage,
     startWatchingCurrentFile: sourceActions.startWatchingCurrentFile,
     disposeDocumentIO: sourceActions.disposeDocumentIO,
@@ -99,6 +99,7 @@ export function createDocumentIOActions(
     markDocumentChanged: sourceActions.markDocumentChanged,
     adoptChanges: sourceActions.adoptChanges,
     saveFigFile: sourceActions.saveFigFile,
+    exportFigDocument: sourceActions.exportFigDocument,
     saveFigFileAs: sourceActions.saveFigFileAs
   }
 }

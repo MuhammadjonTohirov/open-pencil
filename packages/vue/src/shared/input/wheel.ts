@@ -163,8 +163,6 @@ export function createWheelSteps(
   }
 }
 
-const NAVIGATION_SETTLE_DELAY_MS = 120
-
 /**
  * Wheel and pinch zoom on the canvas. `zoomSpeed` scales how far each event zooms: 1 keeps
  * Figma's rate, 0.5 zooms half as far.
@@ -172,7 +170,8 @@ const NAVIGATION_SETTLE_DELAY_MS = 120
 export function setupWheelPanZoom(
   canvasRef: Ref<HTMLCanvasElement | null>,
   editor: Editor,
-  zoomSpeed: () => number = () => 1
+  zoomSpeed: () => number,
+  trackNavigation: (phase: WheelStep['kind']) => void
 ) {
   const wheelAccum: WheelAccum = {
     deltaX: 0,
@@ -184,17 +183,6 @@ export function setupWheelPanZoom(
   }
 
   const wheelStep = createWheelSteps(currentWheelPlatform(), zoomSpeed)
-  let settleTimer: ReturnType<typeof setTimeout> | null = null
-
-  function scheduleSettle() {
-    if (settleTimer !== null) clearTimeout(settleTimer)
-    editor.setNavigationPhase('settling')
-    settleTimer = setTimeout(() => {
-      settleTimer = null
-      editor.setNavigationPhase('idle')
-      editor.requestRepaint()
-    }, NAVIGATION_SETTLE_DELAY_MS)
-  }
 
   function flushWheel() {
     emitNavigationTrace('wheel:flush', {
@@ -217,7 +205,6 @@ export function setupWheelPanZoom(
     wheelAccum.deltaY = 0
     wheelAccum.zoomScale = 1
     wheelAccum.hasZoom = false
-    scheduleSettle()
   }
 
   const wheelScheduler = createRafScheduler(flushWheel)
@@ -239,7 +226,7 @@ export function setupWheelPanZoom(
     })
 
     const step = wheelStep(event)
-    editor.setNavigationPhase(step.kind, performance.now())
+    trackNavigation(step.kind)
 
     if (step.kind === 'zoom') {
       const rect = canvas.getBoundingClientRect()
@@ -264,7 +251,5 @@ export function setupWheelPanZoom(
     { passive: false }
   )
 
-  onScopeDispose(() => {
-    if (settleTimer !== null) clearTimeout(settleTimer)
-  })
+  onScopeDispose(wheelScheduler.cancel)
 }

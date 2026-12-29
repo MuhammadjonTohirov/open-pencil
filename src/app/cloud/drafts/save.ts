@@ -140,7 +140,7 @@ export async function keepDraftInCloud(page: 'sign-up' | 'sign-in'): Promise<voi
   const recoveryId = createCanvasId()
   const { store } = draft
   try {
-    await store.saveFigFileCopy(async (figBytes) => {
+    await store.saveDocumentCopy(async (figBytes) => {
       if (isRecoveryStoreMemoryFallback()) throw new Error('Recovery copies are kept in memory')
       await getRecoveryStore().write({
         id: recoveryId,

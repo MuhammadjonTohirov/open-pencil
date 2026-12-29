@@ -83,7 +83,6 @@ type ArchiveResponse = Extract<
   {
     type:
       | 'original-archive-result'
-      | 'archive-info-result'
       | 'component-pages-result'
       | 'record-pages-result'
       | 'patch-archive-result'
@@ -93,7 +92,6 @@ type ArchiveResponse = Extract<
 
 const ARCHIVE_RESPONSES = new Set<FigSessionResponse['type']>([
   'original-archive-result',
-  'archive-info-result',
   'component-pages-result',
   'record-pages-result',
   'patch-archive-result',
@@ -126,7 +124,8 @@ interface WaitingRequest {
 export function workerFigArchive(
   port: ArchivePort,
   worker: ArchiveWorker,
-  fallback: () => FigArchiveAccess
+  fallback: () => FigArchiveAccess,
+  info: FigArchiveRecordInfo
 ): WorkerFigArchiveAccess {
   const pending = new Map<string, WaitingRequest>()
   // Fails the archives still streaming from the worker once it stops serving them.
@@ -199,13 +198,11 @@ export function workerFigArchive(
         (response) => response.bytes,
         (access) => access.original()
       ),
-    info: () =>
-      ask(
-        { type: 'archive-info' },
-        'archive-info-result',
-        (response) => response.info,
-        (access) => access.info()
-      ),
+    // The initial graph message already supplied this immutable index, including slot blobs.
+    info: async () => {
+      if (closed) throw new Error('The document closed')
+      return info
+    },
     componentPages: (componentIds) =>
       ask(
         { type: 'component-pages', componentIds },

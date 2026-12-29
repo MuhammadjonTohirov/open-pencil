@@ -13,6 +13,7 @@ export {
 export type { SavedVariant } from './document/component/set-variants'
 export { figArchiveMetaSchema, type FigArchiveMetaJSON } from './schema'
 export {
+  canvasEntryName,
   figArchiveKind,
   figArchiveMetaJSON,
   parseFigBuffer,
@@ -40,6 +41,7 @@ export {
   figComponentUsePages,
   figRecordPages,
   patchFigArchive,
+  createFigBlockWriter,
   patchFigRecords,
   type FigArchiveRecordInfo,
   type FigPatchedArchiveInput,
@@ -49,6 +51,7 @@ export {
   type FigRecordFieldPatch,
   type FigRecordPatch
 } from './record-patch'
+export { figMessageBlocks } from './record-patch/scan'
 export { extractFigThumbnailFromReader, type FigThumbnailLimits } from './thumbnail'
 export {
   effectiveFigmaRawNodeFields,

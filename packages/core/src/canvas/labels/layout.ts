@@ -29,6 +29,18 @@ export interface LabelLayout {
   maxTextWidth: number
 }
 
+/** Skip only fixed-size canvas chrome labels with too little room to identify the layer. */
+export function showsCanvasTitle(
+  kind: LabelKind,
+  screenWidth: number,
+  compact = false,
+  highlighted = false
+): boolean {
+  return (
+    !compact || highlighted || kind === 'section' || screenWidth >= (kind === 'component' ? 56 : 48)
+  )
+}
+
 const FRAME_TITLE_PARENT_TYPES = new Set(['CANVAS', 'SECTION'])
 
 /**

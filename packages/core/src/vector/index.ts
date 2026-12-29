@@ -19,6 +19,7 @@ import type { CanvasKit, Path } from '@open-pencil/canvaskit'
 import type { VectorNetwork, VectorRegion, WindingRule } from '@open-pencil/scene-graph'
 import { GeometryCommand, readGeometryBlob } from '@open-pencil/scene-graph/geometry'
 import { addOpenSegmentsToPath, addRegionToPath } from '@open-pencil/scene-graph/paths'
+import { roundedVectorNetwork } from '@open-pencil/scene-graph/vector-network'
 export { vectorNetworkToCenterlinePath, fitCircleArc, isClosedThinCrescent } from './centerline'
 export { regenerateFillGeometry } from './fill-geometry'
 export { regionAtPoint, regionHatchPeriod, regionVertexIndices } from './regions/hit'
@@ -51,14 +52,15 @@ export function vectorNetworkToPath(
   network: VectorNetwork,
   cornerRadius = 0
 ): Path[] {
-  const { vertices, segments, regions } = network
+  const rounded = network.regions.length > 0 ? roundedVectorNetwork(network) : network
+  const { vertices, segments, regions } = rounded
 
   if (regions.length > 0) {
     const paths: Path[] = []
     const regionSegmentIndexes = new Set<number>()
     for (const region of regions) {
       for (const loop of region.loops) for (const index of loop) regionSegmentIndexes.add(index)
-      paths.push(regionPath(ck, network, region))
+      paths.push(regionPath(ck, rounded, region))
     }
 
     const openSegments = segments.filter((_, index) => !regionSegmentIndexes.has(index))

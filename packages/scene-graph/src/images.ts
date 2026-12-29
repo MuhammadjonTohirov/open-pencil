@@ -24,6 +24,20 @@ export function computeImageHash(data: Uint8Array): string {
   return hash
 }
 
+/** Keep the editor responsive when a save first verifies a file's immutable encoded images. */
+export async function computeImageHashAsync(data: Uint8Array): Promise<string> {
+  const known = imageHashes.get(data)
+  if (known) return known
+  if (!globalThis.crypto?.subtle) return computeImageHash(data)
+  const bytes =
+    data.buffer instanceof ArrayBuffer
+      ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
+      : Uint8Array.from(data)
+  const hash = bytesToHex(new Uint8Array(await crypto.subtle.digest('SHA-1', bytes)))
+  imageHashes.set(data, hash)
+  return hash
+}
+
 export type ImageMimeType = 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp' | 'image/avif'
 
 /** The image types documents store, by the name `image-size` gives each format. */

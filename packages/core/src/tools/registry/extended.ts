@@ -9,7 +9,12 @@ import {
   lint,
   lintFix
 } from '#core/tools/analyze'
-import { designToComponentMap, designToTokens, importDesignTokens } from '#core/tools/codegen'
+import {
+  designToComponentMap,
+  designToTokens,
+  exportCode,
+  importDesignTokens
+} from '#core/tools/codegen'
 import { addComment, getComments, replyToComment, resolveComment } from '#core/tools/comments'
 import {
   createInstance,
@@ -42,6 +47,7 @@ import {
   diffJSX,
   getComponents,
   getCurrentPage,
+  getDocumentInfo,
   getFontStatus,
   getPageTree,
   insertLibraryComponent,
@@ -114,6 +120,7 @@ export const EXTENDED_TOOLS: ToolDef[] = [
   resolveComment,
   getStatuses,
   setStatus,
+  getDocumentInfo,
   getFontStatus,
   listAvailableFonts,
   // Create (advanced)
@@ -188,5 +195,6 @@ export const EXTENDED_TOOLS: ToolDef[] = [
   // Codegen
   designToTokens,
   importDesignTokens,
-  designToComponentMap
+  designToComponentMap,
+  exportCode
 ]

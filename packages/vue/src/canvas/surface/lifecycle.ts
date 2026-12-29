@@ -100,10 +100,13 @@ export function createCanvasSurfaceManager({
    * reports it, and only what the canvas showed last while the page is hidden.
    */
   function applyTileMemory() {
+    const hidden = document.visibilityState === 'hidden'
     state.renderer?.tiledScene.setMemory({
       deviceBytes: reportedDeviceMemory(),
-      hidden: document.visibilityState === 'hidden'
+      hidden
     })
+    if (hidden) state.renderer?.releaseBackgroundResources()
+    else renderLoop.markDirty()
   }
 
   /** Releases the Skia context and the WebGL context CanvasKit registered for this canvas. */
@@ -220,8 +223,9 @@ export function createCanvasSurfaceManager({
   }
 
   function renderNow() {
-    if (!state.renderer || isDestroyed()) return
+    if (!state.renderer || isDestroyed() || document.visibilityState === 'hidden') return
     state.renderer.overlayObstacles = overlayObstacles()
+    state.renderer.compactCanvasTitles = options?.getCompactCanvasTitles?.() === true
     const view = options?.getRenderState?.() ?? editor.state
     state.renderer.renderFromEditorState(
       view,
@@ -357,7 +361,7 @@ export function useCanvasSurfaceLifecycle({
   })
 
   // A hidden page draws nothing, so its tiles shrink to what it showed last until it is back.
-  watch(useDocumentVisibility(), () => surface.applyTileMemory())
+  watch(useDocumentVisibility(), () => surface.applyTileMemory(), { flush: 'sync' })
 
   onScopeDispose(() => {
     lifecycle.destroyed = true

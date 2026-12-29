@@ -30,6 +30,15 @@ Options:
 - `--page` — page name, or `--page-id` — page ID
 - `--node` — specific node ID
 
+## Native documents
+
+Convert a Figma file to a local OpenPencil document, or export a native document to Figma.
+
+```sh
+openpencil convert design.fig -o design.openpencil
+openpencil convert design.openpencil -o copy.fig
+```
+
 ## Font Substitution Policy
 
 For file-backed PNG, JPG, WEBP, and PDF exports, and for `openpencil convert`, choose how missing or substituted fonts are handled:

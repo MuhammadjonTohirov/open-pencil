@@ -167,6 +167,8 @@ export interface AppPreferences {
     /** Whether a conversation is compacted when its context window fills up. */
     compactAutomatically: boolean
     tokenUsage: TokenUsageDisplay
+    /** Whether an empty chat offers example requests. */
+    promptSuggestions: boolean
   }
   files: { recentLimit: number }
   import: {
@@ -216,7 +218,8 @@ export const DEFAULT_APP_PREFERENCES: Readonly<AppPreferences> = {
     changePreviewSize: 'medium',
     followAgents: true,
     compactAutomatically: true,
-    tokenUsage: 'hover'
+    tokenUsage: 'hover',
+    promptSuggestions: true
   },
   files: { recentLimit: DEFAULT_RECENT_FILES_LIMIT },
   import: { nameIcons: true, webPageSize: 'desktop', runPageScripts: true },
@@ -287,7 +290,8 @@ const appPreferencesSchema = section({
     ),
     followAgents: v.fallback(v.boolean(), defaults.chat.followAgents),
     compactAutomatically: v.fallback(v.boolean(), defaults.chat.compactAutomatically),
-    tokenUsage: v.fallback(v.picklist(TOKEN_USAGE_DISPLAYS), defaults.chat.tokenUsage)
+    tokenUsage: v.fallback(v.picklist(TOKEN_USAGE_DISPLAYS), defaults.chat.tokenUsage),
+    promptSuggestions: v.fallback(v.boolean(), defaults.chat.promptSuggestions)
   }),
   files: section({
     recentLimit: v.fallback(recentFilesLimitSchema, defaults.files.recentLimit)

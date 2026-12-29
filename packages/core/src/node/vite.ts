@@ -21,6 +21,8 @@ export function openPencil(options: OpenPencilPluginOptions = {}): Plugin {
   const inject = options.inject ?? true
   return {
     name: 'open-pencil:assets',
+    // The SQLite worker loads this CommonJS module outside the dev server's initial page scan.
+    config: () => ({ optimizeDeps: { include: ['@open-pencil/core > sql.js'] } }),
     // The module is pre-bundled like the rest of Core, so it sets the locators on the copy of
     // Core the app imports; Vite's pre-bundling keeps its `?url` imports for its asset handling.
     transformIndexHtml: {

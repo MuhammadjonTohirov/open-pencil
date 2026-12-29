@@ -56,12 +56,18 @@ export function serializedSceneGraphTransferList(data: SerializedSceneGraph): Tr
  * resources by reference. Population replaces node fields and mutates child ID arrays, but only
  * reads image bytes, variables, source changes, GUID mappings, blobs, and schema bytes.
  */
-export function cloneSceneGraphForFigExport(graph: SceneGraph): SceneGraph {
+export function cloneSceneGraphForFigExport(
+  graph: SceneGraph,
+  purpose: 'populate' | 'read' = 'populate'
+): SceneGraph {
   const cloned = new SceneGraph()
   cloned.rootId = graph.rootId
-  cloned.nodes = new Map(
-    [...graph.nodes].map(([id, node]) => [id, { ...node, childIds: [...node.childIds] }])
-  )
+  cloned.nodes =
+    purpose === 'read'
+      ? new Map(graph.nodes)
+      : new Map(
+          [...graph.nodes].map(([id, node]) => [id, { ...node, childIds: [...node.childIds] }])
+        )
   cloned.images = new Map(graph.images)
   cloned.variables = new Map(graph.variables)
   cloned.variableCollections = new Map(graph.variableCollections)

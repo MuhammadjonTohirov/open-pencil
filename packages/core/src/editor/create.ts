@@ -198,7 +198,7 @@ export function createEditor(options?: EditorOptions) {
   const viewport = createViewportActions(ctx)
   const selection = createSelectionActions(ctx)
   const shaderFrames = createShaderFrames(ctx, options)
-  const pages = createPageActions(ctx, shaderFrames)
+  const { disposePageFonts, ...pages } = createPageActions(ctx, shaderFrames)
   const guides = createGuideActions(ctx)
   const designIssues = createDesignIssueActions(ctx)
   const structure = createStructureActions(ctx)
@@ -337,6 +337,7 @@ export function createEditor(options?: EditorOptions) {
     stopFontResolutionEvents()
     stopFontLoadEvents()
     stopUnblockEvents()
+    disposePageFonts()
     unsubscribeFromGraph()
   }
 

@@ -226,7 +226,7 @@ pub fn parse_open_url(url: &Url) -> Result<DeepLinkOpen, DeepLinkError> {
         return Err(DeepLinkError::ParentSegment);
     }
     let lower = file.to_ascii_lowercase();
-    if !(lower.ends_with(".pen") || lower.ends_with(".fig")) {
+    if !(lower.ends_with(".pen") || lower.ends_with(".fig") || lower.ends_with(".openpencil")) {
         return Err(DeepLinkError::BadExtension);
     }
     Ok(DeepLinkOpen {

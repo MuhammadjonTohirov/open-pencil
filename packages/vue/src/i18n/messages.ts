@@ -20,6 +20,8 @@ import { fontsMessageDefaults, fontsMessages } from '#vue/i18n/messages/fonts'
 import { mediaMessageDefaults, mediaMessages } from '#vue/i18n/messages/media'
 import { menuMessageDefaults, menuMessages } from '#vue/i18n/messages/menu'
 import { pageMessageDefaults, pageMessages } from '#vue/i18n/messages/pages'
+import { permissionMessages,permissionMessageDefaults } from '#vue/i18n/messages/permission'
+import { suggestionMessageDefaults,suggestionMessages } from '#vue/i18n/messages/ai/suggestions'
 import { panelMessageDefaults, panelMessages } from '#vue/i18n/messages/panels'
 import { recoveryMessageDefaults, recoveryMessages } from '#vue/i18n/messages/recovery'
 import { renameMessageDefaults, renameMessages } from '#vue/i18n/messages/rename'
@@ -53,6 +55,8 @@ export {
   mediaMessages,
   menuMessages,
   pageMessages,
+  permissionMessages,
+  suggestionMessages,
   panelMessages,
   recoveryMessages,
   renameMessages,
@@ -86,6 +90,8 @@ export const messageDefaults = {
   media: mediaMessageDefaults,
   menu: menuMessageDefaults,
   pages: pageMessageDefaults,
+  permission: permissionMessageDefaults,
+  'ai/suggestions': suggestionMessageDefaults,
   panels: panelMessageDefaults,
   recovery: recoveryMessageDefaults,
   rename: renameMessageDefaults,

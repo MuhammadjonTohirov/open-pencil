@@ -4,9 +4,11 @@ import { readFigDocument } from '@/app/document/io/fig'
 
 /** A `.fig` file named after its document, holding a copy of the bytes. */
 export function figFile(bytes: Uint8Array, name: string): File {
-  const copy = new Uint8Array(bytes.byteLength)
-  copy.set(bytes)
-  return new File([copy.buffer], `${name}.fig`, { type: 'application/octet-stream' })
+  const view =
+    bytes.buffer instanceof ArrayBuffer
+      ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+      : bytes.slice()
+  return new File([view], `${name}.fig`, { type: 'application/octet-stream' })
 }
 
 /**

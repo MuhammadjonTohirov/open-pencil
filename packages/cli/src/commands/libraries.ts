@@ -6,7 +6,7 @@ import { fittedLayerRenderer, headlessRenderNodes } from '@open-pencil/core/io/f
 import { ensureLibraryAssetKeys, LIBRARY_THUMBNAIL_SIZE } from '@open-pencil/core/library'
 
 import { bold, dim, fmtList, ok, printError } from '#cli/format'
-import { loadDocument, populateWholeDocument, writeFigDocument } from '#cli/headless'
+import { loadDocument, populateWholeDocument, writeDesignDocument } from '#cli/headless'
 import { FileSystemLibraryCatalog } from '#cli/library/catalog'
 
 const list = defineCommand({
@@ -77,7 +77,7 @@ const publish = defineCommand({
       renderThumbnail: fittedLayerRenderer(headlessRenderNodes, LIBRARY_THUMBNAIL_SIZE)
     })
     // Only once published: a failed publication leaves the source as it was.
-    if (args.write && assigned.length > 0) await writeFigDocument(graph, file)
+    if (args.write && assigned.length > 0) await writeDesignDocument(graph, file)
     if (args.json) {
       console.log(JSON.stringify(revision.manifest, null, 2))
       return

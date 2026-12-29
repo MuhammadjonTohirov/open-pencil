@@ -74,7 +74,7 @@ function selectedTabNotDocumentError(selected: Tab | undefined): Error {
   return new Error(`${reason}. ${next}`)
 }
 
-export function listAutomationDocuments(activeStore: EditorStore): AutomationDocumentSummary[] {
+export function listAutomationDocuments(activeStore: EditorStore, chatStore?: EditorStore): AutomationDocumentSummary[] {
   const activeTab = getTabForStore(activeStore)
   return documentTabs().map((tab) => {
     const pages = tab.store.graph.getPages().map((page) => ({ id: page.id, name: page.name }))
@@ -84,6 +84,7 @@ export function listAutomationDocuments(activeStore: EditorStore): AutomationDoc
       id: tab.id,
       name: tab.store.state.documentName,
       ...(path ? { path } : {}),
+      ...(chatStore ? {chat: tab.store === chatStore}:{}),
       active: tab.id === activeTab?.id,
       current_page_id: tab.store.state.currentPageId,
       current_page_name: currentPage?.name ?? '',

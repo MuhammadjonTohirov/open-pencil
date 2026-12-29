@@ -3,10 +3,13 @@ import { computed } from 'vue'
 import type { ComputedRef, Ref } from 'vue'
 
 import type { Editor } from '@open-pencil/core'
+import { regenerateFillGeometry } from '@open-pencil/core/vector'
 import type { BlendMode, SceneNode } from '@open-pencil/scene-graph'
+import { vectorCornerIndices } from '@open-pencil/scene-graph/vector-network'
 import { independentCornerChanges } from '@open-pencil/scene-graph/variables'
 
 import type { CornerGeometryKey, CornerRadiusKey } from '#vue/controls/appearance/types'
+import { useNodePreview } from '#vue/controls/node-preview/use'
 import { MIXED, type MixedValue } from '#vue/controls/node-props/use'
 
 const CORNER_RADIUS_TYPES = new Set([
@@ -85,6 +88,15 @@ export function createAppearanceState({
 }: AppearanceStateOptions) {
   // Figma shows the radius for any multi-selection and edits only the layers that have one; with
   // none among them the field is disabled.
+  const vectorCornerRadii = computed(() => {
+    const target = node.value
+    const network = target?.type === 'VECTOR' && !isMulti.value ? target.vectorNetwork : null
+    return network
+      ? vectorCornerIndices(network).map((index) => network.vertices[index].cornerRadius ?? 0)
+      : []
+  })
+  const hasVectorCornerRadius = computed(() => vectorCornerRadii.value.length > 0)
+  const vectorCornerRadiusValue = computed(() => sharedValue(vectorCornerRadii.value, 0))
   const cornerNodes = computed(() => nodes.value.filter(supportsCornerRadius))
   const hasCornerRadius = computed(() => {
     if (isMulti.value) return true
@@ -193,6 +205,8 @@ export function createAppearanceState({
   })
 
   return {
+    hasVectorCornerRadius,
+    vectorCornerRadiusValue,
     hasCornerRadius,
     cornerRadiusDisabled,
     splitsCorners,
@@ -219,6 +233,55 @@ export function createAppearanceActions({
   expandedCornerNodeId
 }: AppearanceActionOptions) {
   const previousCornerValues = new Map<CornerGeometryKey, Map<string, number>>()
+  const vectorRadiusPreview = useNodePreview(editor)
+  let originalVector: SceneNode | undefined
+
+  function updateVectorRadius(value: number) {
+    const selected = node.value
+    if (!selected || isMulti.value || !Number.isFinite(value)) return
+    const target = editor.getNode(selected.id)
+    if (target?.type !== 'VECTOR' || !target.vectorNetwork) return
+    if (originalVector && originalVector.id !== target.id) return
+    originalVector ??= { ...target }
+    const original = originalVector
+    const network = original.vectorNetwork
+    if (!network) return
+    const radius = Math.max(0, value)
+    const indices = new Set(vectorCornerIndices(network))
+    if (indices.size === 0) return
+    const same = [...indices].every(
+      (index) => (network.vertices[index].cornerRadius ?? 0) === radius
+    )
+    const vectorNetwork = same
+      ? network
+      : {
+          ...network,
+          vertices: network.vertices.map((vertex, index) =>
+            indices.has(index) ? { ...vertex, cornerRadius: radius } : vertex
+          )
+        }
+    vectorRadiusPreview.update(
+      [target.id],
+      {
+        vectorNetwork,
+        fillGeometry: same
+          ? original.fillGeometry
+          : regenerateFillGeometry(vectorNetwork, original.fillGeometry),
+        strokeGeometry: same ? original.strokeGeometry : []
+      },
+      'Change vector corner radius'
+    )
+  }
+
+  function commitVectorRadius() {
+    originalVector = undefined
+    vectorRadiusPreview.commit()
+  }
+
+  function cancelVectorRadius() {
+    originalVector = undefined
+    vectorRadiusPreview.cancel()
+  }
 
   function setBlendMode(value: BlendMode) {
     const selected = node.value
@@ -384,6 +447,9 @@ export function createAppearanceActions({
   }
 
   return {
+    updateVectorRadius,
+    commitVectorRadius,
+    cancelVectorRadius,
     updateUniformRadius,
     commitUniformRadius,
     setBlendMode,

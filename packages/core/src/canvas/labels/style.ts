@@ -159,6 +159,10 @@ export function labelHitOptions(
   return {
     preview,
     viewport: r.worldViewport,
+    compactCanvasTitles: r.compactCanvasTitles,
+    keepsCanvasTitle: r.compactCanvasTitles
+      ? (id: string) => r.canvasTitleSelection?.has(id) || r.canvasTitleHover === id
+      : undefined,
     measure: (node: SceneNode, layout: LabelLayout) => measureLabel(r, graph, node, layout)
   }
 }

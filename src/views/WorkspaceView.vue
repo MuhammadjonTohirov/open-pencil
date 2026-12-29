@@ -28,6 +28,7 @@ import { openPendingFiles } from '@/app/document/io/pending-open'
 import { openWebLinkFromLocation, withoutWebLinkParams } from '@/app/document/io/web-link'
 import { setActiveEditorStore } from '@/app/editor/active-store'
 import { focusNodesByName } from '@/app/editor/selection/focus'
+import { useFigmaPluginHistory } from '@/app/figma-community/recent'
 import { notificationMessages } from '@/app/i18n/notifications'
 import { appRuntimeConfig } from '@/app/runtime/config'
 import { useDocumentDrop } from '@/app/shell/document-drop'
@@ -47,6 +48,7 @@ import {
   type Tab
 } from '@/app/tabs'
 import { syncTabAddress } from '@/app/tabs/address'
+import { useDesktopTabSession } from '@/app/tabs/desktop-session'
 import { isTauri } from '@/app/tauri/env'
 import { offerUsageStatsPrompt, startSharing, usageStatsPrompt } from '@/app/telemetry'
 import ColorSpaceBanner from '@/components/canvas/ColorSpaceBanner.vue'
@@ -64,7 +66,7 @@ import HomeWorkspace from '@/components/home/HomeWorkspace.vue'
 import RenameSelectionDialog from '@/components/selection/RenameSelectionDialog.vue'
 import LoadingScreen from '@/components/shell/LoadingScreen.vue'
 import TabBar from '@/components/TabBar.vue'
-import { IS_BROWSER } from '@/constants'
+import { IS_BROWSER, IS_TAURI } from '@/constants'
 
 const route = useRoute()
 /**
@@ -178,6 +180,7 @@ if (welcomeShown) {
 useHead({ title: route.meta.demo ? 'Demo' : undefined })
 useKeyboard()
 useEditorMenu()
+useFigmaPluginHistory()
 useDocumentDrop()
 
 const collab = useCollab()
@@ -258,9 +261,13 @@ async function bindAssociatedFileOpen(): Promise<void> {
   await drainPendingOpens()
 }
 
+const resumeDesktopTabs = IS_TAURI ? useDesktopTabSession() : undefined
 let stopWebMCP: (() => void) | undefined
 
 onMounted(async () => {
+  await resumeDesktopTabs?.(createdInitialTab && route.path === '/', (name, error) =>
+    toast.error(notificationMessages.get().openFileFailed({ name, error: errorMessage(error) }))
+  )
   stopWebMCP = startWebMCP(getActiveStore)
   await startMCPRuntime(getActiveStore)
 

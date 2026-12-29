@@ -24,17 +24,20 @@ export function createMemoryRecoveryStore(): RecoveryStore {
       return cover ? new Uint8Array(cover) : null
     },
     async write(input: RecoverySnapshotInput) {
+      const bytes = new Uint8Array(
+        input.figBytes instanceof Blob ? await input.figBytes.arrayBuffer() : input.figBytes
+      )
       const metadata: RecoverySnapshotMeta = {
         id: input.id,
         sessionId: input.sessionId,
         documentName: input.documentName || 'Untitled',
         updatedAt: new Date().toISOString(),
-        byteLength: input.figBytes.byteLength,
+        byteLength: bytes.byteLength,
         formatVersion: 1
       }
       snapshots.set(input.id, {
         ...metadata,
-        figBytes: new Uint8Array(input.figBytes)
+        figBytes: bytes
       })
       if (input.cover) covers.set(input.id, new Uint8Array(input.cover))
       else covers.delete(input.id)

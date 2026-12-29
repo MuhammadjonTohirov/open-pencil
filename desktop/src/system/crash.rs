@@ -4,11 +4,33 @@ use std::fs;
 use std::panic::PanicHookInfo;
 use std::path::{Path, PathBuf};
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use serde::{Deserialize, Serialize};
 use tauri::Manager;
 
 const FILE_NAME: &str = "last-panic.json";
 const MAX_MESSAGE_CHARS: usize = 2000;
+
+/// Survives WebKit replacing the editor page, which would otherwise reopen the same workspace.
+#[derive(Default)]
+pub struct EditorProcessTermination(AtomicBool);
+
+impl EditorProcessTermination {
+    #[cfg(any(target_os = "macos", test))]
+    pub fn record(&self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+
+    fn take(&self) -> bool {
+        self.0.swap(false, Ordering::Relaxed)
+    }
+}
+
+#[tauri::command]
+pub fn take_editor_process_termination(state: tauri::State<'_, EditorProcessTermination>) -> bool {
+    state.take()
+}
 
 /// A panic as the frontend reports it: its message and where in the source it happened.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -76,6 +98,15 @@ pub fn take_last_panic(app: tauri::AppHandle) -> Option<PanicRecord> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_terminated_editor_skips_only_its_next_workspace_restore() {
+        let state = EditorProcessTermination::default();
+        assert!(!state.take());
+        state.record();
+        assert!(state.take());
+        assert!(!state.take());
+    }
 
     #[test]
     fn a_recorded_panic_is_taken_once() {

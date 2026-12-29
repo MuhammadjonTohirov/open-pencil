@@ -59,7 +59,7 @@ function isLikelyAsset(name: string): boolean {
  * Which entry holds the document: `canvas.fig`, or `canvas` in older files, or else the largest
  * entry that is not an image or JSON.
  */
-function canvasEntryName(
+export function canvasEntryName(
   entries: ReadonlyArray<readonly [name: string, size: number]>
 ): string | null {
   for (const canonical of ['canvas.fig', 'canvas']) {

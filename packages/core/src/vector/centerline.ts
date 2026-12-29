@@ -2,6 +2,7 @@ import type { CanvasKit, Path } from '@open-pencil/canvaskit'
 import type { VectorNetwork } from '@open-pencil/scene-graph'
 import { addOpenSegmentsToPath } from '@open-pencil/scene-graph/paths'
 import type { Vector } from '@open-pencil/scene-graph/primitives'
+import { roundedVectorNetwork } from '@open-pencil/scene-graph/vector-network'
 
 export function fitCircleArc(
   pts: Vector[]
@@ -193,9 +194,10 @@ export function vectorNetworkToCenterlinePath(
   network: VectorNetwork,
   cornerRadius = 0
 ): Path {
-  const { vertices, segments } = network
+  const rounded = network.regions.length > 0 ? roundedVectorNetwork(network) : network
+  const { vertices, segments } = rounded
 
-  const crescent = isClosedThinCrescent(network)
+  const crescent = rounded === network ? isClosedThinCrescent(network) : null
   if (crescent) {
     const result = buildCenterlineFromCrescent(ck, network, crescent.ordered)
     if (result) return result

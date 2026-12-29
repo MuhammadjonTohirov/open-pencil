@@ -2,6 +2,7 @@ import { computed, shallowRef, triggerRef } from 'vue'
 
 import { createDocumentGraph } from '@open-pencil/core'
 import type { DocumentKind, SceneGraph } from '@open-pencil/scene-graph'
+import { createMutex } from '@open-pencil/std/async'
 
 import { setOpenPencilStore } from '@/app/browser-bridge'
 import { confirmAllDocuments } from '@/app/document/close/all'
@@ -12,7 +13,7 @@ import { createEditorStore } from '@/app/editor/session'
 import type { EditorStore } from '@/app/editor/session'
 import { rememberDocumentView } from '@/app/recent-files'
 import { resolvedAppTheme } from '@/app/shell/theme'
-import { forgetOpenedFigCover } from '@/app/tabs/open/cover'
+import { forgetOpenedFileCover } from '@/app/tabs/open/cover'
 
 /**
  * Home, pinned first; a New file tab, which offers what to create and the recent files, as
@@ -179,7 +180,7 @@ export function switchAdjacentTab(step: 1 | -1): void {
 }
 
 function disposeTabStore(store: EditorStore): void {
-  forgetOpenedFigCover(store)
+  forgetOpenedFileCover(store)
   store.preparationController.dispose()
   store.dispose()
 }
@@ -250,9 +251,16 @@ export async function prepareForClose(): Promise<boolean> {
   return closing
 }
 
+const reloadSnapshots = createMutex()
+
 export async function prepareForReload(): Promise<void> {
-  documentStores().forEach(rememberDocumentView)
-  await Promise.all(tabsRef.value.map((tab) => tab.store.persistRecoveryNow()))
+  const active = activeTab.value?.store
+  const stores = documentStores().sort((a, b) => Number(b === active) - Number(a === active))
+  stores.forEach(rememberDocumentView)
+  // Keep the front document first and at most one full recovery archive in flight on lock.
+  await Promise.all(
+    stores.map((store) => reloadSnapshots.run(() => store.persistRecoveryNow(true)))
+  )
 }
 
 export function tabCount(): number {

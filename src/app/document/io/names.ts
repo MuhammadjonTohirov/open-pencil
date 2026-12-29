@@ -15,9 +15,8 @@ export function documentFileName(name: string, kind: DocumentKind): string {
   return `${name}.${DOCUMENT_EXTENSIONS[kind]}`
 }
 
-/** The same path with the extension a document of this kind saves under, for `notes.pen` → `notes.fig`. */
-export function documentPathFor(path: string, kind: DocumentKind): string {
-  return join(dirname(path), documentFileName(filename(path) || 'Untitled', kind))
+export function nativeDocumentPath(path: string): string {
+  return join(dirname(path), nativeFileName(filename(path) || 'Untitled'))
 }
 
 export function documentNameFromFigPath(path: string): string {
@@ -30,4 +29,12 @@ export function downloadNameFromPath(path: string): string {
 
 export function figDownloadName(fileName: string, sourceFormat: string): string {
   return sourceFormat === 'fig' ? fileName : `${filename(fileName) ?? fileName}.fig`
+}
+
+export function isOpenPencilName(name: string): boolean {
+  return name.toLowerCase().endsWith('.openpencil')
+}
+
+export function nativeFileName(name: string): string {
+  return isOpenPencilName(name) ? name : `${name}.openpencil`
 }

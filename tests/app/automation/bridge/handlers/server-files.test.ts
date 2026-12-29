@@ -60,7 +60,7 @@ describe('file paths in a browser go through the MCP server', () => {
         document_id: tab.id,
         path: '/root/kuan-2d-framework.pen'
       })
-    ).rejects.toThrow('"/root/kuan-2d-framework.fig"')
+    ).rejects.toThrow('"/root/kuan-2d-framework.openpencil"')
     expect(fetch).not.toHaveBeenCalled()
     expect(tab.store.hasUnsavedChanges()).toBe(true)
     expect(tab.store.hasWritableSource()).toBe(false)
@@ -71,7 +71,7 @@ describe('file paths in a browser go through the MCP server', () => {
     const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{}'))
     await expect(
       requestThroughServer('save_document', { document_id: pen.id, path: '/root/copy.PEN' })
-    ).rejects.toThrow('"/root/copy.fig"')
+    ).rejects.toThrow('"/root/copy.openpencil"')
     expect(fetch).not.toHaveBeenCalled()
     expect(pen.store.hasUnsavedChanges()).toBe(true)
 
@@ -92,7 +92,7 @@ describe('file paths in a browser go through the MCP server', () => {
     const design = dirtyTab()
     await expect(
       requestThroughServer('save_document', { document_id: design.id, path: '/root/design.jam' })
-    ).rejects.toThrow('"/root/design.fig"')
+    ).rejects.toThrow('"/root/design.openpencil"')
     expect(fetch.mock.calls).toHaveLength(1)
     expect(design.store.hasUnsavedChanges()).toBe(true)
   })

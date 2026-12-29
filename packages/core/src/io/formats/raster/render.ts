@@ -485,6 +485,11 @@ export function thumbnailFrame(
   }
 }
 
+/** The entire cover page centred on its background in a 16:9 Recent files card. */
+export function renderDocumentCover(renderer: SkiaRenderer, graph: SceneGraph, pageId: string) {
+  return renderThumbnail(renderer.ck, renderer, graph, pageId, 800, 450, 'letterbox')
+}
+
 export function renderThumbnail(
   ck: CanvasKit,
   renderer: SkiaRenderer,

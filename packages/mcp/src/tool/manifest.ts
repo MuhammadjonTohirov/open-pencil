@@ -46,7 +46,7 @@ export function createToolDescriptors(filesystemEnabled: boolean): ToolDescripto
     {
       name: 'save_document',
       description:
-        'Save the current document to a .fig file, or a .jam file for a board. An optional path must stay inside the configured MCP root.',
+        'Save an .openpencil document or export a .fig design or .jam board. An optional path must stay inside the configured MCP root.',
       effect: 'write',
       availability: 'default',
       capabilities: ['document:read', 'filesystem:write'],
@@ -56,7 +56,8 @@ export function createToolDescriptors(filesystemEnabled: boolean): ToolDescripto
       ? [
           {
             name: 'open_document',
-            description: 'Open a .fig or .pen file from inside the configured MCP root.',
+            description:
+              'Open an .openpencil, .fig, or .pen file from inside the configured MCP root.',
             effect: 'read',
             availability: 'filesystem',
             capabilities: ['filesystem:read', 'document:read'],

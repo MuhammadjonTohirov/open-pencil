@@ -7,6 +7,7 @@ import {
   pixelAt,
   renderFramesWhile,
   renderUntilSettled,
+  steppedClock,
   stillController
 } from '#core-tests/canvas/renderer/tiles/helpers'
 
@@ -16,6 +17,7 @@ import { expectDefined } from '@open-pencil/test-support/assert'
 
 import { SkiaRenderer } from '#core/canvas'
 import type { ImagePreview, ImagePreviewDecoder } from '#core/canvas/images/previews'
+import { TiledSceneController } from '#core/canvas/renderer/tiles'
 
 let ck: Awaited<ReturnType<typeof getCanvasKit>>
 
@@ -24,6 +26,50 @@ beforeAll(async () => {
 })
 
 describe('tile page content changes', () => {
+  test('every frame of a multi-tile drag shows the new position and its neighbours through release', () => {
+    const { graph, renderer, surface, pageId } = createGridScene(ck)
+    const clock = steppedClock()
+    const controller = new TiledSceneController({ now: clock.now })
+    const frame = graph.createNode('FRAME', pageId, {
+      x: 0,
+      y: 400,
+      width: 1160,
+      height: 80,
+      fills: color(1, 0, 0)
+    })
+    try {
+      expect(renderUntilSettled(controller, { renderer, graph }).covered).toBe(true)
+      // At most one tile finishes per frame. The blue grid shares these tiles with the red frame.
+      clock.step = 10
+      for (const [y, held] of [
+        [420, true],
+        [452, true],
+        [520, false]
+      ] as const) {
+        if (held) graph.updateNodePreview(frame.id, { y })
+        else graph.updateNode(frame.id, { y })
+        controller.invalidateNode(frame.id, graph)
+        const canvas = surface.getCanvas()
+        canvas.clear(ck.WHITE)
+        const shown = controller.renderFrame(renderer, canvas, graph, held ? 1 : 2, 0, held)
+        expect(shown.pending).toBe(true)
+        expect(shown.covered).toBe(false)
+        expect(shown.uncoveredContentAreaCount).toBe(0)
+        for (const x of [40, 640, 1140]) {
+          expect(pixelAt(ck, surface, x, 40)).toEqual([51, 102, 204, 255])
+          expect(pixelAt(ck, surface, x, y - 1)).toEqual([255, 255, 255, 255])
+          expect(pixelAt(ck, surface, x, y + 1)).toEqual([255, 0, 0, 255])
+        }
+      }
+      expect(renderFramesWhile(controller, { renderer, graph }, 30, isPending, 2).covered).toBe(
+        true
+      )
+    } finally {
+      controller.destroy()
+      renderer.destroy()
+    }
+  })
+
   function encodedSquare(r: number, g: number, b: number): Uint8Array {
     const surface = expectDefined(ck.MakeSurface(8, 8), 'image surface')
     surface.getCanvas().clear(ck.Color4f(r, g, b, 1))

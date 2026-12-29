@@ -3,14 +3,28 @@ import { filename } from 'pathe/utils'
 import { sceneNodeToJSX, selectionToJSX } from '@open-pencil/design-jsx'
 import { isDrawIOExportFileName } from '@open-pencil/drawio'
 import type { DocumentKind, SceneGraph } from '@open-pencil/scene-graph'
+import { randomHex } from '@open-pencil/std/random'
 
 import { layoutAuthoredNodes } from '#core/layout'
 import { prepareGraphFonts } from '#core/text/prepare'
 
 import type { DrawIOExportTarget } from './formats/drawio/export'
-import { exportFigFile, parseFigFile } from './formats/fig'
+import {
+  exportFigFile,
+  figThumbnailPageId,
+  parseFigFile,
+  populateAllFigPages,
+  populateFigPage
+} from './formats/fig'
+import {
+  openPencilParts,
+  readOpenPencilParts,
+  readOpenPencilDatabase,
+  writeOpenPencilDatabase
+} from './formats/openpencil'
 import { readPenDocument } from './formats/pen/read'
 import type { PPTXExportOptions } from './formats/pptx'
+import { renderDocumentCover, withHeadlessExport } from './formats/raster'
 import { rasterFormat } from './formats/raster/adapter'
 import { extractExportGraph } from './subgraph'
 import { resolveExportNodes, singleExportNode, type ExportNodes } from './targets'
@@ -42,16 +56,71 @@ function lowerExt(name: string): string {
   return match?.[1] ?? ''
 }
 
-/** The file a document saves as: Figma's `.fig` for a design, FigJam's `.jam` for a board. */
+/** The Figma interchange extension: Figma's `.fig` for a design, FigJam's `.jam` for a board. */
 export const DOCUMENT_EXTENSIONS: Readonly<Record<DocumentKind, 'fig' | 'jam'>> = {
   design: 'fig',
   board: 'jam'
 }
 
-export const figFormat: IOFormatAdapter<'fig'> = {
-  id: 'fig',
+async function writeNativeDocument(
+  graph: SceneGraph,
+  options?: Pick<FigWriteOptions, 'renderThumbnail'>,
+  context?: IOContext
+): Promise<ExportResult> {
+  const pageId = figThumbnailPageId(graph.getPages())
+  let cover: Uint8Array | null | undefined
+  if (pageId && (context?.renderer || options?.renderThumbnail)) {
+    populateFigPage(graph, pageId)
+    if (context?.renderer) cover = renderDocumentCover(context.renderer, graph, pageId)
+    else {
+      cover = await withHeadlessExport(async (renderer) => {
+        await renderer.prepareForExport(graph, pageId, graph.getNode(pageId)?.childIds ?? [])
+        return renderDocumentCover(renderer, graph, pageId)
+      })
+    }
+  }
+  const data = await writeOpenPencilDatabase({
+    parts: await openPencilParts(graph, cover),
+    revision: randomHex(16)
+  })
+  return {
+    data,
+    format: 'openpencil',
+    extension: 'openpencil',
+    mimeType: 'application/x-openpencil'
+  }
+}
+
+const openPencilFormat: IOFormatAdapter<'openpencil'> = {
+  id: 'openpencil',
   label: 'OpenPencil Document',
   role: 'native-document',
+  category: 'document',
+  extensions: ['openpencil'],
+  mimeTypes: ['application/x-openpencil'],
+  support: { readDocument: true, writeDocument: true, exportDocument: true },
+  async readDocument(input) {
+    const { parts } = await readOpenPencilDatabase(input.data)
+    const graph = await readOpenPencilParts(parts)
+    await populateAllFigPages(graph)
+    return { graph, sourceFormat: 'openpencil' }
+  },
+  writeDocument: writeNativeDocument,
+  async exportContent(
+    request,
+    options?: Pick<FigWriteOptions, 'renderThumbnail'>,
+    context?: IOContext
+  ) {
+    if (request.target.scope !== 'document')
+      throw new Error('A native file saves the entire document')
+    return writeNativeDocument(request.graph, options, context)
+  }
+}
+
+export const figFormat: IOFormatAdapter<'fig'> = {
+  id: 'fig',
+  label: 'Figma Document',
+  role: 'interchange-document',
   category: 'document',
   extensions: ['fig', 'jam'],
   mimeTypes: ['application/octet-stream'],
@@ -423,6 +492,7 @@ export const tailwindJSXFormat: IOFormatAdapter<'tailwind-jsx'> = {
 }
 
 export const BUILTIN_IO_FORMATS = [
+  openPencilFormat,
   figFormat,
   penFormat,
   drawioFormat,

@@ -127,3 +127,28 @@ export function scannedRecords(bytes: ArrayBuffer): NodeChange[] {
       }) as NodeChange
   )
 }
+
+export const RECORDS_PER_BLOCK = 128
+
+/** Split the encoded message on record boundaries. A field changing encoded length then
+ * changes only the block containing it, including when the following records shift in memory. */
+export function figMessageBlocks(schema: Uint8Array, data: Uint8Array): Uint8Array[] {
+  const scanned = scanMessage(archiveCodec(schema), data)
+  const ends = [data.length]
+  for (let i = RECORDS_PER_BLOCK - 1; i < scanned.records.length; i += RECORDS_PER_BLOCK) {
+    const bytes = scanned.records[i].value
+    ends.push(bytes.byteOffset - data.byteOffset + bytes.length)
+  }
+  for (let i = RECORDS_PER_BLOCK - 1; i < scanned.blobs.length; i += RECORDS_PER_BLOCK) {
+    const bytes = scanned.blobs[i]
+    ends.push(bytes.byteOffset - data.byteOffset + bytes.length)
+  }
+  ends.sort((a, b) => a - b)
+  const blocks: Uint8Array[] = []
+  let start = 0
+  for (const end of ends) {
+    if (end > start) blocks.push(data.subarray(start, end))
+    start = end
+  }
+  return blocks
+}

@@ -14,6 +14,7 @@ import type { NodeChange } from '@open-pencil/kiwi/fig/codec'
 import { guidToString } from '@open-pencil/kiwi/fig/guid'
 import type { SceneGraph } from '@open-pencil/scene-graph'
 
+import { IS_BROWSER } from '#core/constants'
 import { prepareFigExport, type FigExportSetup } from '#core/io/formats/fig/export/setup'
 import { cloneSceneGraphForFigExport } from '#core/kiwi/fig/parse/transfer'
 import { archiveBaseline, type ArchiveBaseline } from '#core/kiwi/fig/session/archive/changes'
@@ -33,7 +34,7 @@ const VARIABLE_TYPES = new Set(['VARIABLE', 'VARIABLE_SET'])
  * with. It shares the rest with the document, which it does not write to.
  */
 function archivedGraph(source: SceneGraph, baseline: ArchiveBaseline): SceneGraph {
-  const graph = cloneSceneGraphForFigExport(source)
+  const graph = cloneSceneGraphForFigExport(source, 'read')
   for (const id of baseline.created) graph.nodes.delete(id)
   for (const [id, node] of baseline.before) graph.nodes.set(id, structuredClone(node))
   graph.instanceIndex = new Map()
@@ -65,24 +66,46 @@ async function baselineRecords(
   const baseline = archiveBaseline(source)
   if (!baseline) return null
   const graph = archivedGraph(source, baseline)
-  const setup = await prepareFigExport(graph, runtime, {
-    nextLocalId: info.nextLocalId,
-    blobs: Array.from({ length: info.blobCount }, () => new Uint8Array(0)),
-    recordOwners,
-    archiveRecordIds: info.recordIds
+  // Most layers are shared read-only. If an edit arrives while a font digest is being
+  // fetched, preserve just that layer as it stood when the save began.
+  const stop = source.observeNodeChanges({
+    created: () => undefined,
+    before(node) {
+      if (graph.nodes.get(node.id) === node) graph.nodes.set(node.id, structuredClone(node))
+    }
   })
-  // A layer loaded after an edit has no state before it to compare with, so it is written whole.
-  const ids = new Set(
-    [...guids].flatMap((guid) => {
-      const id = recordOwners.get(guid)
-      return id && graph.nodes.has(id) && !baseline.loadedAfterEdits.has(id) ? [id] : []
+  try {
+    // The live records have been captured. Let pending canvas input run before comparing
+    // the immutable baseline. A message task also runs when a hidden tab cannot paint.
+    if (IS_BROWSER) {
+      const { port1, port2 } = new MessageChannel()
+      await new Promise<void>((resolve) => {
+        port1.onmessage = () => resolve()
+        port2.postMessage(null)
+      })
+      port1.close()
+      port2.close()
+    }
+    const setup = await prepareFigExport(graph, runtime, {
+      nextLocalId: info.nextLocalId,
+      archiveBlobCount: info.blobCount,
+      recordOwners
     })
-  )
-  const records = write(graph, setup, ids)
-  if (!records) return null
-  return new Map(
-    records.flatMap((record) => (record.guid ? [[guidToString(record.guid), record]] : []))
-  )
+    // A layer loaded after an edit has no state before it to compare with, so it is written whole.
+    const ids = new Set(
+      [...guids].flatMap((guid) => {
+        const id = recordOwners.get(guid)
+        return id && graph.nodes.has(id) && !baseline.loadedAfterEdits.has(id) ? [id] : []
+      })
+    )
+    const records = write(graph, setup, ids)
+    if (!records) return null
+    return new Map(
+      records.flatMap((record) => (record.guid ? [[guidToString(record.guid), record]] : []))
+    )
+  } finally {
+    stop()
+  }
 }
 
 interface PathEntry {
@@ -187,9 +210,9 @@ export async function narrowToChangedFields(
   info: FigArchiveRecordInfo,
   recordOwners: ReadonlyMap<string, string>,
   written: readonly NodeChange[],
+  archived: ReadonlySet<string>,
   write: RecordWriter
 ): Promise<{ records: NodeChange[]; fields: FigRecordFieldPatch[] }> {
-  const archived = new Set(info.recordIds)
   const guids = new Set(
     written.flatMap((record) => {
       const id = record.guid ? guidToString(record.guid) : null

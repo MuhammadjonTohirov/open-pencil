@@ -269,6 +269,10 @@ function materializeReaderInto(
 ): AssemblyState {
   const { graph, sources, components, savedSizeNodes, componentIds } = state
   const existingNodeIds = new Set(graph.nodes.keys())
+  // A page using a nested component can leave its ancestors as shells. Building the enclosing
+  // component later overwrites those layers in place with file-local property IDs and bindings.
+  const rebuilt = new Set<string>()
+  const wasMaterialized = (node: SceneNode) => !existingNodeIds.has(node.id) || rebuilt.has(node.id)
   const layoutScales = new Map<string, number>()
   /** The sizes Figma derived for this pass's instance layers, as materialized. */
   const derivedSizes = new Map<string, { width: number; height: number }>()
@@ -324,7 +328,10 @@ function materializeReaderInto(
     const collectExisting = (node: InstanceOccurrence): void => {
       const id = sources.get(node.sourceId)
       const existing = id ? graph.getNode(id) : undefined
-      if (existing) existingNodes.set(node, existing)
+      if (existing) {
+        existingNodes.set(node, existing)
+        if (existingNodeIds.has(existing.id)) rebuilt.add(existing.id)
+      }
       // A definition deleted since it was built is built again, like any missing layer.
       const component =
         existing && node.properties.type === 'SYMBOL' ? components.get(node.sourceId) : undefined
@@ -395,10 +402,8 @@ function materializeReaderInto(
   // Before instances sync, so they bind and assign the set properties their variants' copies
   // stand for.
   const componentSources = new Map([...componentIds].map(([source, node]) => [node, source]))
-  foldVariantPropertyCopies(
-    graph,
-    [...graph.nodes.values()].filter((node) => !existingNodeIds.has(node.id)),
-    (variant) => state.propertyCopies(componentSources.get(variant.id) ?? variant.id)
+  foldVariantPropertyCopies(graph, [...graph.nodes.values()].filter(wasMaterialized), (variant) =>
+    state.propertyCopies(componentSources.get(variant.id) ?? variant.id)
   )
   for (const instanceId of resync) graph.syncInstance(instanceId)
   if (resync.size > 0) restoreDerivedSizes(graph, derivedSizes)
@@ -409,17 +414,16 @@ function materializeReaderInto(
     generatedFrameCodec(node.type)?.link?.(graph, node, record, layerOf)
   }
   // Layers and ranges name their styles by the styles' own IDs, which the records' GUIDs are,
-  // so only links to other layers are renamed to the layers this page added.
+  // so only links to other layers are renamed on the layers this pass materialized.
   for (const node of graph.getAllNodes()) {
-    if (existingNodeIds.has(node.id) || node.styleRuns.length === 0) continue
+    if (node.styleRuns.length === 0 || !wasMaterialized(node)) continue
     node.styleRuns = remapStyleRunReferences(node.styleRuns, {
       variable: (id) => id,
       style: (id) => id,
       node: (id) => sources.get(id) ?? id
     })
   }
-  // These passes apply to the nodes this page added, not to the whole graph.
-  const materialized = [...graph.nodes.values()].filter((node) => !existingNodeIds.has(node.id))
+  const materialized = [...graph.nodes.values()].filter(wasMaterialized)
   state.definitionTypes ??= seedDefinitionTypes(graph)
   linkComponentPropertyValues(graph, sources, materialized, state.definitionTypes)
   graph.preserveSourceMetadataDuring(() => {

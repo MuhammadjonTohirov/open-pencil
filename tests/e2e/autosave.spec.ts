@@ -12,6 +12,8 @@ test('autosave triggers after scene changes with a file handle', async () => {
   const writeCount = await editor.page.evaluate(() => {
     let writes = 0
     const mockHandle = {
+      name: 'Drawing.openpencil',
+      getFile: async () => new File([], 'Drawing.openpencil', { lastModified: 1 }),
       createWritable: async () =>
         new WritableStream<Uint8Array>({
           write: () => {
@@ -35,6 +37,8 @@ test('autosave triggers after scene changes with a file handle', async () => {
     // Since fileHandle is a closure variable, we need to trigger the save path
     // The cleanest way: mock showSaveFilePicker to return our handle
     const mockHandle = {
+      name: 'Drawing.openpencil',
+      getFile: async () => new File([], 'Drawing.openpencil', { lastModified: 1 }),
       createWritable: async () => new WritableStream<Uint8Array>()
     } as FileSystemFileHandle
     window.showSaveFilePicker = async () => mockHandle
@@ -106,7 +110,8 @@ test('a failed autosave stays shown, notifies once while away, and saves on retr
   await page.evaluate(() => {
     const root = document.documentElement
     const handle = {
-      name: 'Plan.fig',
+      name: 'Plan.openpencil',
+      getFile: async () => new File([], 'Plan.openpencil', { lastModified: 1 }),
       createWritable: async () => {
         root.dataset.writes = String(Number(root.dataset.writes ?? 0) + 1)
         if (root.dataset.failWrites) throw new Error('disk full')

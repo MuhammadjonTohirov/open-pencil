@@ -1,14 +1,17 @@
 import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js'
+import { invoke } from '@tauri-apps/api/core'
 import { stat, open, SeekMode } from '@tauri-apps/plugin-fs'
+import { createEventHook } from '@vueuse/core'
 import { isEqual } from 'es-toolkit'
 import * as v from 'valibot'
 
 import type { Editor } from '@open-pencil/core'
 import { figThumbnailPageId } from '@open-pencil/core/io/formats/fig'
-import { renderThumbnail } from '@open-pencil/core/io/formats/raster'
+import { renderDocumentCover } from '@open-pencil/core/io/formats/raster'
 import { extractFigThumbnailFromReader } from '@open-pencil/fig'
 import type { SceneGraph } from '@open-pencil/scene-graph'
+import { imageHeader } from '@open-pencil/scene-graph/images'
 
 import {
   readCacheBytes,
@@ -17,12 +20,15 @@ import {
   writeCacheBytes,
   writeCacheJSON
 } from '@/app/cache'
-import { isFigArchiveName } from '@/app/document/io/names'
+import { isFigArchiveName, isOpenPencilName } from '@/app/document/io/names'
 import { isTauri } from '@/app/tauri/env'
 
 // One entry per file: its cover and the size and time of the file it was drawn for. v4 holds
 // 800×450 covers; older ones are drawn again when a file next opens.
 const RECENT_FILE_THUMBNAIL_CACHE_DIR = 'recent-file-thumbnails/v4'
+
+const coverCached = createEventHook<string>()
+export const onRecentFileCoverCached = coverCached.on
 
 const coverFingerprintSchema = v.strictObject({ size: v.number(), mtime: v.number() })
 type CoverFingerprint = v.InferOutput<typeof coverFingerprintSchema>
@@ -63,6 +69,7 @@ async function writeCover(
   const entry = await coverEntry(path)
   await writeCacheBytes(entry.image, Uint8Array.from(bytes).buffer)
   await writeCacheJSON(entry.fingerprint, fingerprint)
+  void coverCached.trigger(path)
 }
 
 export async function cacheRecentFileThumbnail(path: string, bytes: Uint8Array): Promise<void> {
@@ -71,21 +78,13 @@ export async function cacheRecentFileThumbnail(path: string, bytes: Uint8Array):
   if (fingerprint) await writeCover(path, bytes, fingerprint)
 }
 
-/**
- * A Home card's preview: the whole cover page centred on its colour in the card's 16:9, as Figma's
- * file browser shows it, 800 px wide like Figma's previews so a card stays sharp at 2×.
- */
-const RECENT_FILE_COVER = { width: 800, height: 450 }
-
 /** Draws `graph`'s cover page as a Home card shows it; null when there is no page to draw. */
 export function drawHomeCardCover(
   graph: SceneGraph,
   renderer: NonNullable<Editor['renderer']>
 ): Uint8Array | null {
   const pageId = figThumbnailPageId(graph.getPages())
-  if (!pageId) return null
-  const { width, height } = RECENT_FILE_COVER
-  return renderThumbnail(renderer.ck, renderer, graph, pageId, width, height, 'letterbox')
+  return pageId ? renderDocumentCover(renderer, graph, pageId) : null
 }
 
 /** Cover writes still running, by file, so each file's covers are cached in the order drawn. */
@@ -129,9 +128,15 @@ export async function clearRecentFileThumbnails(): Promise<void> {
 }
 
 export async function loadRecentFileThumbnail(path: string): Promise<Uint8Array | null> {
-  if (!isTauri() || !isFigArchiveName(path)) return null
+  const native = isOpenPencilName(path)
+  if (!isTauri() || (!native && !isFigArchiveName(path))) return null
   const cached = await loadCachedRecentFileThumbnail(path)
   if (cached) return cached
+  if (native) {
+    const bytes = new Uint8Array(await invoke<ArrayBuffer>('read_openpencil_thumbnail', { path }))
+    const header = imageHeader(bytes)
+    return header?.type === 'image/png' && header.width > 1 && header.height > 1 ? bytes : null
+  }
   const file = await open(path, { read: true })
   try {
     const info = await file.stat()

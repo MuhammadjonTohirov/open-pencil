@@ -1,4 +1,4 @@
-import type { Image as CKImage } from '@open-pencil/canvaskit'
+import type { Canvas, Image as CKImage } from '@open-pencil/canvaskit'
 import type { SceneGraph } from '@open-pencil/scene-graph'
 
 import { paintPageBackground } from '#core/canvas/page/background'
@@ -106,20 +106,7 @@ export function renderTile(
     )
 
     const drawStartedAt = rendererNow()
-    for (const chunk of chunks) {
-      if (isBoundedAtomicBlurChunk(graph, chunk)) {
-        const previous = renderer.boundEffectLayersToViewport
-        renderer.boundEffectLayersToViewport = true
-        try {
-          drawRenderChunkDirect(renderer, canvas, graph, chunk)
-        } finally {
-          renderer.boundEffectLayersToViewport = previous
-        }
-        continue
-      }
-      const picture = pictureCache.get(renderer, graph, chunk)
-      canvas.drawPicture(picture)
-    }
+    drawSceneChunks(renderer, canvas, graph, chunks, pictureCache)
     const drawMs = rendererNow() - drawStartedAt
     // Each tile is submitted on its own: batched with its neighbours' draws, Skia may rasterize
     // the same glyphs and paths along different routes, and a tile rendered twice must match.
@@ -153,6 +140,29 @@ export function renderTile(
     renderer.images.detailScale = previousDetail
     if (margin > 0) surface.dispose()
     else surfacePool.release(surface)
+  }
+}
+
+/** Draws the indexed scene in painter order, reusing pictures of unchanged layers. */
+export function drawSceneChunks(
+  renderer: SkiaRenderer,
+  canvas: Canvas,
+  graph: SceneGraph,
+  chunks: readonly RenderChunk[],
+  pictureCache: RenderChunkPictureCache
+): void {
+  for (const chunk of chunks) {
+    if (isBoundedAtomicBlurChunk(graph, chunk)) {
+      const previous = renderer.boundEffectLayersToViewport
+      renderer.boundEffectLayersToViewport = true
+      try {
+        drawRenderChunkDirect(renderer, canvas, graph, chunk)
+      } finally {
+        renderer.boundEffectLayersToViewport = previous
+      }
+    } else {
+      canvas.drawPicture(pictureCache.get(renderer, graph, chunk))
+    }
   }
 }
 

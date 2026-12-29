@@ -399,11 +399,11 @@ export interface FigExportSetup {
 
 export interface FigExportSetupOptions {
   /** Saved identities on pages that may not be loaded; new variable IDs must not claim them. */
-  archiveRecordIds?: readonly string[]
+  archiveRecordIds?: ReadonlySet<string>
   /** The first local ID a new GUID may take, above every GUID the target archive holds. */
   nextLocalId?: number
   /** The target archive's blobs, so the indices of new blobs follow theirs. */
-  blobs?: Uint8Array[]
+  archiveBlobCount?: number
   /**
    * The layer each archive GUID belongs to; only that layer writes the archive's record. Writing
    * into an archive preserves new layers' numeric graph IDs when unclaimed across all pages;
@@ -426,6 +426,7 @@ export async function prepareFigExport(
   options: FigExportSetupOptions = {}
 ): Promise<FigExportSetup> {
   const fontDigestMap = await settleFontDigestMap(graph)
+  const reservedBlob = new Uint8Array(0)
   const docGuid = { sessionID: 0, localID: 0 }
   const localIdCounter = { value: 2 }
 
@@ -444,9 +445,8 @@ export async function prepareFigExport(
   const modeIdToGuid = new Map<string, GUID>()
   const propertyIdToGuid = new Map<string, GUID>()
 
-  const nodeSourceGuidValues = layerSourceGuids(graph)
   const sourceOwners = layerSourceOwners(graph)
-  const archiveRecordIds = new Set(options.archiveRecordIds)
+  const nodeSourceGuidValues = new Set(sourceOwners.keys())
   const propertyIds = collectComponentPropertyIds(graph)
   // Before any canvas, variable or layer takes a counter GUID, so none collides.
   localIdCounter.value = Math.max(
@@ -485,7 +485,8 @@ export async function prepareFigExport(
     archived
       ? (id) =>
           archived.has(id) ||
-          (!archiveRecordIds.has(id) && ownGuid(id, sourceOwners, assignedGuidValues) !== null)
+          (!options.archiveRecordIds?.has(id) &&
+            ownGuid(id, sourceOwners, assignedGuidValues) !== null)
       : undefined
   )
 
@@ -511,7 +512,7 @@ export async function prepareFigExport(
     docGuid,
     documentNc,
     localIdCounter,
-    blobs: options.blobs ?? [],
+    blobs: Array.from({ length: options.archiveBlobCount ?? 0 }, () => reservedBlob),
     pages,
     canvasEntries,
     internalCanvasGuid,

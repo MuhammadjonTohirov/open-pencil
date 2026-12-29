@@ -114,21 +114,32 @@ export function createDocumentPreviews<Item extends DocumentWorkspaceItem>(
   function loadPreview(id: string): void {
     if ((previewUrls.value[id] && !stale.has(id)) || active.has(id) || queued.has(id)) return
     clearError(id)
+    if (!previewGenerations.has(id)) previewGenerations.set(id, 0)
     queued.add(id)
     previewQueue.push(id)
+    drainQueue()
+  }
+
+  function queueReload(id: string): void {
+    previewGenerations.set(id, (previewGenerations.get(id) ?? 0) + 1)
+    if (previewUrls.value[id]) stale.add(id)
+    clearError(id)
+    if (active.has(id) || queued.has(id)) return
+    queued.add(id)
+    previewQueue.push(id)
+  }
+
+  /** Replace a preview when its source finishes generating a new thumbnail. */
+  function reloadPreview(id: string): void {
+    queueReload(id)
     drainQueue()
   }
 
   function reconcile(previousItems: readonly Item[], items: readonly Item[]): void {
     const previous = new Map(previousItems.map((item) => [item.id, item.updatedAt]))
     const current = new Map(items.map((item) => [item.id, item.updatedAt]))
-    const trackedIds = new Set([
-      ...Object.keys(previewUrls.value),
-      ...active,
-      ...queued,
-      ...Object.keys(previewErrors.value)
-    ])
-    for (const id of trackedIds) {
+    // A requested card may have received no thumbnail before this save.
+    for (const id of previewGenerations.keys()) {
       if (previous.get(id) === current.get(id)) continue
       if (!current.has(id)) {
         removeURL(id)
@@ -137,12 +148,7 @@ export function createDocumentPreviews<Item extends DocumentWorkspaceItem>(
         continue
       }
       // Keep the old preview on screen while the new one loads.
-      previewGenerations.set(id, (previewGenerations.get(id) ?? 0) + 1)
-      if (previewUrls.value[id]) stale.add(id)
-      clearError(id)
-      if (active.has(id) || queued.has(id)) continue
-      queued.add(id)
-      previewQueue.push(id)
+      queueReload(id)
     }
     drainQueue()
   }
@@ -209,6 +215,7 @@ export function createDocumentPreviews<Item extends DocumentWorkspaceItem>(
     clearPreviews,
     dispose,
     loadPreview,
+    reloadPreview,
     previewDirective,
     previewURL: (id: string) => previewUrls.value[id] ?? null,
     reconcile

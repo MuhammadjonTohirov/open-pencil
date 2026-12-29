@@ -1,3 +1,5 @@
+import { roundedVectorNetwork, vectorCornerIndices } from './vector-corners'
+export { roundedVectorNetwork, vectorCornerIndices }
 import { isEqual } from 'es-toolkit/predicate'
 
 import { isRecord } from '@open-pencil/std/records'
@@ -374,7 +376,7 @@ export function vectorNetworkToSVGPaths(
 
 /** Each region of a vector network as path data, its loops traced in turn. */
 export function regionSVGPaths(network: VectorNetwork, decimals: number | null = 2): string[] {
-  const { vertices, segments, regions } = network
+  const { vertices, segments, regions } = roundedVectorNetwork(network)
   return regions.map((region) => {
     const parts: string[] = []
     addRegionToPath(svgPathSink(parts, coordinateFormat(decimals)), region, segments, vertices)

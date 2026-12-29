@@ -50,11 +50,6 @@ export interface FigSessionOriginalArchiveRequest {
   requestId: string
 }
 
-export interface FigSessionArchiveInfoRequest {
-  type: 'archive-info'
-  requestId: string
-}
-
 export interface FigSessionComponentPagesRequest {
   type: 'component-pages'
   requestId: string
@@ -97,7 +92,6 @@ export type FigSessionRequest =
   | FigSessionLoadComponentsRequest
   | FigSessionEditsRequest
   | FigSessionOriginalArchiveRequest
-  | FigSessionArchiveInfoRequest
   | FigSessionComponentPagesRequest
   | FigSessionRecordPagesRequest
   | FigSessionPatchArchiveRequest
@@ -134,7 +128,6 @@ export type FigSessionResponse =
   | { type: 'population-progress'; requestId: string }
   | { type: 'population-error'; requestId?: string; error: string }
   | { type: 'original-archive-result'; requestId: string; bytes: Uint8Array }
-  | { type: 'archive-info-result'; requestId: string; info: FigArchiveRecordInfo }
   | { type: 'component-pages-result'; requestId: string; pageIds: string[] }
   | { type: 'record-pages-result'; requestId: string; pageIds: (string | null)[] }
   /** The archive is patched and streaming on the request's port. */

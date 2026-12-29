@@ -80,6 +80,21 @@ describe('document recovery controller', () => {
     recovery.disposeRecovery()
   })
 
+  test('checkpoints a pending autosave once before a desktop reload', async () => {
+    const { version, store, recovery, setAutosaves } = setup()
+    setAutosaves(true)
+    version.value = 1
+    await recovery.persistNow()
+    expect(await store.list()).toEqual([])
+    await recovery.persistNow(true)
+    expect((await store.read('recovery-1'))?.figBytes[0]).toBe(1)
+    await recovery.markProtectedVersion(1)
+    expect(await store.list()).toEqual([])
+    await recovery.persistNow(true)
+    expect(await store.list()).toEqual([])
+    recovery.disposeRecovery()
+  })
+
   test('does not serialize or persist while disabled', async () => {
     let builds = 0
     const { version, store, recovery } = setup(async () => {

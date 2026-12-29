@@ -166,6 +166,10 @@ export class SkiaRenderer {
     geometry: SceneGeometry
   } | null = null
   /** Layers drawn and skipped in the frame or recording in progress. */
+  compactCanvasTitles = false
+  hiddenCanvasTitles = 0
+  canvasTitleSelection: ReadonlySet<string> | null = null
+  canvasTitleHover: string | null = null
   readonly drawCounts = { nodes: 0, culled: 0 }
   boundEffectLayersToViewport = false
 
@@ -438,6 +442,16 @@ export class SkiaRenderer {
     RendererState.invalidateScenePicture(this)
   }
 
+  /** Release redrawable content that can keep decoded pixels alive while the window is hidden. */
+  releaseBackgroundResources(): void {
+    this.invalidateScenePicture()
+    RendererState.clearNodePictures(this)
+    this.images.previews.release()
+    this.images.cache.clear()
+    this.images.decodedPreviewHashes.clear()
+    this.glassMaps.clear()
+  }
+
   noteImageFillUser(hash: string, nodeId: string): void {
     const users = this.images.fillUsers.get(hash)
     if (users) users.add(nodeId)
@@ -451,7 +465,11 @@ export class SkiaRenderer {
   flushDecodedPreviews(graph: SceneGraph): void {
     if (this.images.decodedPreviewHashes.size === 0) return
     for (const hash of this.images.decodedPreviewHashes) {
-      for (const nodeId of this.images.fillUsers.get(hash) ?? []) this.redrawNode(nodeId, graph)
+      for (const nodeId of this.images.fillUsers.get(hash) ?? []) {
+        this.invalidateNodePicture(nodeId)
+        // The same image at a finer resolution can replace its cached pixels when the tile is ready.
+        this.tiledScene.invalidateNode(nodeId, graph, 'image-preview')
+      }
     }
     this.images.decodedPreviewHashes.clear()
   }

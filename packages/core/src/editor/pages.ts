@@ -1,5 +1,4 @@
 import type { SceneGraph, SceneNode } from '@open-pencil/scene-graph'
-import { instanceMainComponent } from '@open-pencil/scene-graph/instances'
 import type { Color } from '@open-pencil/scene-graph/primitives'
 
 import {
@@ -17,8 +16,8 @@ import {
   recoverReaderPage
 } from '#core/kiwi/fig/session/document-state'
 import { computeAllLayouts } from '#core/layout'
-import { prepareGraphFonts } from '#core/text/prepare'
 
+import { createPageFonts } from './pages/fonts'
 import { createPageLayouts } from './pages/layouts'
 import { createPageViewportStore } from './pages/viewports'
 import type { EditorContext } from './types'
@@ -51,7 +50,6 @@ function throwIfAborted(signal?: AbortSignal): void {
   signal?.throwIfAborted()
 }
 
-const MAX_CONCURRENT_FONT_LOADS = 4
 /** What preparing a page needs drawn once it is laid out, such as its shaders' frames. */
 interface PageDrawing {
   drawPageShaderFrames(
@@ -60,35 +58,10 @@ interface PageDrawing {
   ): Promise<void>
 }
 
-/**
- * The component sets on other pages that instances on `pageId` show a variant of, nested
- * instances included, and the sets those sets' variants use in turn. Reading a page brings in
- * each such set whole, so its variants can be switched to; they get fonts and layout here
- * rather than their pages, whose other layers the page does not use.
- */
-export function componentSetsUsed(graph: SceneGraph, pageId: string): string[] {
-  const sets = new Set<string>()
-  const pending = [pageId]
-  const visit = (id: string): void => {
-    for (const node of graph.getChildren(id)) {
-      if (node.type === 'INSTANCE') {
-        const component = instanceMainComponent(graph, node)
-        const set = component?.parentId ? graph.getNode(component.parentId) : undefined
-        if (set?.type === 'COMPONENT_SET' && graph.pageOf(set.id) !== pageId && !sets.has(set.id)) {
-          sets.add(set.id)
-          pending.push(set.id)
-        }
-      }
-      visit(node.id)
-    }
-  }
-  for (let id = pending.pop(); id !== undefined; id = pending.pop()) visit(id)
-  return [...sets]
-}
-
 export function createPageActions(ctx: EditorContext, drawing?: PageDrawing) {
   const pageViewportStore = createPageViewportStore(ctx)
   const pageLayouts = createPageLayouts(ctx)
+  const pageFonts = createPageFonts(ctx)
   function syncPageColor() {
     ctx.state.pageColor = getPageColor(ctx.graph.getNode(ctx.state.currentPageId))
   }
@@ -138,27 +111,6 @@ export function createPageActions(ctx: EditorContext, drawing?: PageDrawing) {
     return false
   }
 
-  /** Loads the fonts the layers under `rootIds` use, with fallbacks for their scripts. */
-  async function resolveFonts(
-    rootIds: readonly string[],
-    pageName: string,
-    options: PreparePageOptions
-  ): Promise<void> {
-    const childIds = rootIds.flatMap((id) => ctx.graph.getChildren(id).map((node) => node.id))
-    try {
-      await prepareGraphFonts(ctx.graph, childIds, {
-        loadFont: ctx.loadFont,
-        hide: true,
-        signal: options.signal,
-        concurrency: MAX_CONCURRENT_FONT_LOADS,
-        label: pageName,
-        onProgress: options.onProgress
-      })
-    } finally {
-      ctx.getRenderer()?.invalidateAllPictures()
-    }
-  }
-
   async function preparePage(
     pageId: string,
     options: PreparePageOptions = {}
@@ -174,13 +126,16 @@ export function createPageActions(ctx: EditorContext, drawing?: PageDrawing) {
     // Switching a variant, in the panel or in preview, needs the rest of its set laid out with
     // its fonts. Reading the page brought each set it uses in whole; those on other pages are
     // laid out here, without the rest of their pages.
-    const sets = componentSetsUsed(ctx.graph, pageId)
-    await resolveFonts([pageId, ...sets], page.name, options)
+    const sets = await pageFonts.prepare(page, options)
     throwIfAborted(options.signal)
     if (generation !== pageSwitchGeneration) return null
-    if (sets.length > 0)
+    const staleSets = sets.filter((id) => !pageLayouts.isCurrent(id))
+    if (staleSets.length > 0)
       ctx.graph.applyDerivedLayoutDuring(() => {
-        for (const setId of sets) computeAllLayouts(ctx.graph, setId)
+        for (const id of staleSets) {
+          computeAllLayouts(ctx.graph, id)
+          pageLayouts.record(id)
+        }
       })
     // A page visited before keeps the layout it got then, unless something it depends on changed.
     if ((ctx.getRenderer() || populated) && !pageLayouts.isCurrent(pageId)) {
@@ -232,7 +187,7 @@ export function createPageActions(ctx: EditorContext, drawing?: PageDrawing) {
   async function prepareOffscreenPage(graph: SceneGraph, page: SceneNode): Promise<boolean> {
     const populated = await populatePage(page.id, null)
     if (populated === null || graph !== ctx.graph) return false
-    await resolveFonts([page.id], page.name, {})
+    await pageFonts.load(page.childIds, page.name, {})
     if (graph !== ctx.graph) return false
     graph.applyDerivedLayoutDuring(() => computeAllLayouts(graph, page.id))
     return true
@@ -373,6 +328,7 @@ export function createPageActions(ctx: EditorContext, drawing?: PageDrawing) {
     movePage,
     renamePage,
     setPageColor,
-    clearPageViewports
+    clearPageViewports,
+    disposePageFonts: pageFonts.dispose
   }
 }

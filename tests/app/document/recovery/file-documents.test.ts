@@ -10,15 +10,19 @@ let store: EditorStore
 
 /** A granted file the watcher can read; the test never writes to it. */
 function fileHandle(): FileSystemFileHandle {
-  const file = new File([new Uint8Array()], 'Checkout.fig', { lastModified: 1 })
-  return { kind: 'file', name: 'Checkout.fig', getFile: async () => file } as FileSystemFileHandle
+  const file = new File([new Uint8Array()], 'Checkout.openpencil', { lastModified: 1 })
+  return {
+    kind: 'file',
+    name: 'Checkout.openpencil',
+    getFile: async () => file
+  } as FileSystemFileHandle
 }
 
 async function editFileDocument(autosave: boolean) {
   const recovery = createMemoryRecoveryStore()
   resetRecoveryStoreForTests(recovery)
   store = createEditorStore(new SceneGraph())
-  store.setDocumentSource('Checkout.fig', 'fig', fileHandle())
+  store.setDocumentSource('Checkout.openpencil', 'openpencil', fileHandle())
   store.state.autosaveEnabled = autosave
   store.markDocumentChanged()
   await store.persistRecoveryNow()

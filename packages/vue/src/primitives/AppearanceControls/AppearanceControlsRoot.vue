@@ -10,6 +10,9 @@ const actions = {
   setBlendMode: ctx.setBlendMode,
   toggleVisibility: ctx.toggleVisibility,
   toggleIndependentCorners: ctx.toggleIndependentCorners,
+  updateVectorRadius: ctx.updateVectorRadius,
+  commitVectorRadius: ctx.commitVectorRadius,
+  cancelVectorRadius: ctx.cancelVectorRadius,
   updateUniformRadius: ctx.updateUniformRadius,
   commitUniformRadius: ctx.commitUniformRadius,
   updateCornerProp: ctx.updateCornerProp,
@@ -22,6 +25,8 @@ const actions = {
     :node="ctx.node.value"
     :is-multi="ctx.isMulti.value"
     :active="ctx.active.value"
+    :has-vector-corner-radius="ctx.hasVectorCornerRadius.value"
+    :vector-corner-radius-value="ctx.vectorCornerRadiusValue.value"
     :has-corner-radius="ctx.hasCornerRadius.value"
     :corner-radius-disabled="ctx.cornerRadiusDisabled.value"
     :splits-corners="ctx.splitsCorners.value"

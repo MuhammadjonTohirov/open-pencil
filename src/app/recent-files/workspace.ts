@@ -12,8 +12,8 @@ import { openFileFromPath } from '@/app/shell/menu/use'
 import { activeStorageLocation, createStorageWorkspaceSource } from '@/app/storage/workspace/source'
 import { openStorageDocumentInNewTab } from '@/app/tabs'
 
-import { forgetRecentDocument, recentFiles, type RecentDocument } from './store'
-import { loadRecentFileThumbnail } from './thumbnails'
+import { recentFiles, type RecentDocument } from './store'
+import { loadRecentFileThumbnail, onRecentFileCoverCached } from './thumbnails'
 
 /** The recent files with their previews, as Home and a New file tab list them. */
 export function useRecentFilesWorkspace() {
@@ -39,6 +39,10 @@ export function useRecentFilesWorkspace() {
     onPreviewError: (documentId, error) =>
       console.warn(`[Recent files] No preview for ${documentId}:`, error)
   })
+  onRecentFileCoverCached((path) => {
+    const file = recentFiles.value.find((item) => item.kind === 'local' && item.path === path)
+    if (file) workspace.reloadPreview(file.id)
+  })
   watch(recentFiles, () => void workspace.invalidate())
   return workspace
 }
@@ -62,32 +66,27 @@ export function matchingRecentFiles(
 /**
  * Opens a recent file. A stored one opens with the revision its storage lists, so a stale copy on
  * this device is not taken for current: `listed` is the active storage's listing when the caller
- * has it, and other places are listed here; offline, the copy opens as it is. A file that cannot
- * open is forgotten, and its error thrown.
+ * has it, and other places are listed here; offline, the copy opens as it is. Failed opens stay
+ * in Recents so they can be retried.
  */
 export async function openRecentDocument(
   document: RecentDocument,
   listed?: readonly StorageDocument[]
 ): Promise<void> {
-  try {
-    if (document.kind === 'local') {
-      await openFileFromPath(document.path)
-      return
-    }
-    const location = storageLocationOf(document)
-    const listing =
-      listed && sameStorageLocation(location, activeStorageLocation())
-        ? listed
-        : await createStorageAdapter(location)
-            .listDocuments()
-            .catch(() => [])
-    const found = listing.find((candidate) => candidate.id === document.documentId)
-    await openStorageDocumentInNewTab(
-      found ?? { id: document.documentId, name: document.name, updatedAt: document.updatedAt },
-      location
-    )
-  } catch (error) {
-    forgetRecentDocument(document.id)
-    throw error
+  if (document.kind === 'local') {
+    await openFileFromPath(document.path, undefined, { askAgain: true })
+    return
   }
+  const location = storageLocationOf(document)
+  const listing =
+    listed && sameStorageLocation(location, activeStorageLocation())
+      ? listed
+      : await createStorageAdapter(location)
+          .listDocuments()
+          .catch(() => [])
+  const found = listing.find((candidate) => candidate.id === document.documentId)
+  await openStorageDocumentInNewTab(
+    found ?? { id: document.documentId, name: document.name, updatedAt: document.updatedAt },
+    location
+  )
 }

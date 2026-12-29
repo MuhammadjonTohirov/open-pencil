@@ -39,6 +39,50 @@ test.describe('Zoom and pan', () => {
     await helper.page.close()
   })
 
+  for (const input of ['pinch', 'wheel'] as const) {
+    test(`${input} keeps one active zoom generation across frames and settles after input`, async () => {
+      const surface = helper.page.getByTestId('canvas-element')
+      const result = await surface.evaluate(async (canvas, kind) => {
+        const store = window.openPencil?.getStore?.()
+        if (!store) throw new Error('OpenPencil store not initialized')
+        const startZoom = store.state.zoom
+        const center = canvas.getBoundingClientRect()
+        const options = {
+          clientX: center.left + center.width / 2,
+          clientY: center.top + center.height / 2,
+          bubbles: true,
+          cancelable: true
+        }
+        function pinch(type: string, scale: number) {
+          const event = new MouseEvent(type, options)
+          canvas.dispatchEvent(Object.assign(event, { scale }))
+        }
+        if (kind === 'pinch') pinch('gesturestart', 1)
+        const frames = []
+        for (const scale of [1.1, 1.2]) {
+          if (kind === 'pinch') pinch('gesturechange', scale)
+          else
+            canvas.dispatchEvent(new WheelEvent('wheel', { ...options, ctrlKey: true, deltaY: -4 }))
+          await new Promise(requestAnimationFrame)
+          frames.push({ ...store.state.navigation, zoom: store.state.zoom })
+        }
+        if (kind === 'pinch') pinch('gestureend', 1.2)
+        return { startZoom, frames }
+      }, input)
+      const [first, second] = result.frames
+      expect(first.phase).toBe('zoom')
+      expect(second.phase).toBe('zoom')
+      expect(second.generation).toBe(first.generation)
+      expect(first.zoom).toBeGreaterThan(result.startZoom)
+      expect(second.zoom).toBeGreaterThan(first.zoom)
+      await expect
+        .poll(() =>
+          helper.page.evaluate(() => window.openPencil?.getStore?.().state.navigation.phase)
+        )
+        .toBe('idle')
+    })
+  }
+
   test('wheel zoom updates viewport correctly', async () => {
     const before = await helper.page.evaluate(() => {
       const store = window.openPencil?.getStore?.()

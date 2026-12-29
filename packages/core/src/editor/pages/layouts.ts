@@ -23,8 +23,11 @@ export function createPageLayouts(ctx: Pick<EditorContext, 'graph' | 'onEditorEv
 
   function changed(nodeId: string | null | undefined) {
     if (!nodeId || ctx.graph.isApplyingLayout) return
-    const pageId = ctx.graph.pageOf(nodeId)
-    if (pageId) laidOut.delete(pageId)
+    // A component set on a different page may have been laid out for its instances too.
+    ctx.graph.closest(nodeId, (node) => {
+      laidOut.delete(node.id)
+      return node.type === 'CANVAS'
+    })
   }
 
   ctx.onEditorEvent('node:created', (node) => changed(node.id))

@@ -12,7 +12,7 @@ import { errorMessage } from '@open-pencil/std/errors'
 
 import { requireFile } from '#cli/app/client'
 import { fmtList, ok, printError } from '#cli/format'
-import { writeFigDocument } from '#cli/headless'
+import { writeDesignDocument } from '#cli/headless'
 
 const OUTPUT_FORMATS = new Set(['fig', 'json'])
 
@@ -131,7 +131,7 @@ async function writeOutput(args: ImportArgs, title: string, { styled, graph }: R
     return output
   }
 
-  await writeFigDocument(graph, output)
+  await writeDesignDocument(graph, output)
   return output
 }
 

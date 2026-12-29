@@ -1,9 +1,17 @@
 import type { Canvas, FilterMode } from '@open-pencil/canvaskit'
+import type { SceneGraph } from '@open-pencil/scene-graph'
 
+import type {
+  RenderChunk,
+  RenderChunkIndex,
+  RenderChunkPictureCache
+} from '#core/canvas/renderer/chunks'
 import type { SkiaRenderer } from '#core/canvas/renderer/skia'
 
 import type { CachedTile, TileImageCache } from './cache'
 import { TILE_DEVICE_SIZE, type TileKey, tileWorldBounds, type TileWorldBounds } from './geometry'
+import type { TilePlan } from './planner'
+import { drawSceneChunks, tileRegion } from './render'
 
 export interface VisiblePresentation {
   exact: Array<{ key: TileKey; tile: CachedTile }>
@@ -18,10 +26,11 @@ export interface VisiblePresentation {
  */
 export function resolveVisible(
   cache: TileImageCache,
-  visible: Array<{ key: TileKey; tile: CachedTile | null }>,
+  visible: TilePlan['visible'],
   pageId: string,
   level: number,
-  content: TileWorldBounds | null
+  content: TileWorldBounds | null,
+  preferFallback: boolean
 ): VisiblePresentation {
   const presentation: VisiblePresentation = {
     exact: [],
@@ -31,15 +40,19 @@ export function resolveVisible(
   }
   let levels: number[] | undefined
   for (const { key, tile } of visible) {
-    if (tile) {
+    if (tile && !preferFallback) {
       presentation.exact.push({ key, tile })
       continue
     }
     levels ??= cache.fallbackLevels(pageId, level)
-    const tiles = cache.findFallback(key, levels, content)
-    if (tiles) {
-      presentation.fallback.push({ key, tiles })
+    const fallback = cache.findFallback(key, levels, content)
+    if (tile && !fallback?.complete) {
+      presentation.exact.push({ key, tile })
       continue
+    }
+    if (fallback) {
+      presentation.fallback.push({ key, tiles: fallback.tiles })
+      if (fallback.complete) continue
     }
     presentation.uncovered++
     const bounds = tileWorldBounds(key)
@@ -54,6 +67,34 @@ export function resolveVisible(
     }
   }
   return presentation
+}
+
+/** Paints the chunks needed by the missing tiles once, behind the exact tiles drawn over them. */
+export function drawTransformPreview(
+  renderer: SkiaRenderer,
+  canvas: Canvas,
+  graph: SceneGraph,
+  index: RenderChunkIndex,
+  visible: TilePlan['visible'],
+  pictureCache: RenderChunkPictureCache
+): VisiblePresentation {
+  const exact: VisiblePresentation['exact'] = []
+  const chunks = new Set<RenderChunk>()
+  for (const { key, tile } of visible) {
+    if (tile) {
+      exact.push({ key, tile })
+    } else {
+      for (const chunk of tileRegion(index, key).chunks) chunks.add(chunk)
+    }
+  }
+  drawSceneChunks(
+    renderer,
+    canvas,
+    graph,
+    [...chunks].sort((a, b) => a.painterOrder - b.painterOrder),
+    pictureCache
+  )
+  return { exact, fallback: [], uncovered: 0, uncoveredContent: 0 }
 }
 
 /** Draws tiles in world space; the canvas already carries the viewport transform. */

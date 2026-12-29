@@ -1,4 +1,5 @@
 import { expect, test, useEditorSetup } from '#tests/e2e/fixtures'
+import { waitForSettledScene } from '#tests/helpers/canvas/page-scene'
 
 const editor = useEditorSetup()
 
@@ -23,6 +24,16 @@ function getPageChildCount() {
     const store = window.openPencil?.getStore?.()
     if (!store) throw new Error('OpenPencil store not initialized')
     return store.graph.getChildren(store.state.currentPageId).length
+  })
+}
+
+function visibleTilesRendered() {
+  return editor.page.evaluate(() => {
+    const renderer = window.openPencil
+      ?.getStore?.()
+      .canvasRenderers.find((r) => r.tracksSceneSettlement)
+    if (!renderer) throw new Error('Scene renderer unavailable')
+    return renderer.tiledScene.visibleTilesRendered
   })
 }
 
@@ -93,11 +104,30 @@ test('first page has no shapes (we never drew on it)', async () => {
   expect(await getPageChildCount()).toBe(0)
 })
 
-test('switching back to second page shows its shape', async () => {
+test('switching back to the second page shows its shape using the cached tiles', async () => {
+  await waitForSettledScene(editor.page)
+  const before = await visibleTilesRendered()
   await pageItems().nth(1).click()
   await editor.canvas.waitForRender()
+  await waitForSettledScene(editor.page)
 
   expect(await getPageChildCount()).toBe(1)
+  expect(await visibleTilesRendered()).toBe(before)
+})
+
+test('pasting text keeps the other page ready to draw', async () => {
+  await pageItems().first().click()
+  await editor.canvas.waitForRender()
+  const pasted = await editor.page.evaluate(() =>
+    window.openPencil?.getStore?.().pasteText('Label', 100, 100)
+  )
+  expect(pasted).toBeTruthy()
+  await waitForSettledScene(editor.page)
+  const before = await visibleTilesRendered()
+  await pageItems().nth(1).click()
+  await editor.canvas.waitForRender()
+  await waitForSettledScene(editor.page)
+  expect(await visibleTilesRendered()).toBe(before)
 })
 
 test('add a third page', async () => {

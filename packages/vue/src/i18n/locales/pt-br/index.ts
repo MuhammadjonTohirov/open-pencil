@@ -19,6 +19,8 @@ import fonts from './fonts.json'
 import media from './media.json'
 import menu from './menu.json'
 import pages from './pages.json'
+import permission from './permission.json'
+import aiSuggestions from './ai/suggestions.json'
 import panels from './panels.json'
 import recovery from './recovery.json'
 import rename from './rename.json'
@@ -51,6 +53,8 @@ export default {
   media,
   menu,
   pages,
+  permission,
+  'ai/suggestions': aiSuggestions,
   panels,
   recovery,
   rename,

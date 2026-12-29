@@ -48,6 +48,37 @@ async function observeScenePixels(page: Page) {
 
 test.use({ viewport: { width: 1400, height: 1000 }, deviceScaleFactor: 2 })
 
+test('a held drag shows the frame across tile boundaries and preserves the adjacent frame', async ({
+  page
+}) => {
+  await page.goto('/?test&no-chrome&no-rulers&navigation-benchmark')
+  const canvas = new CanvasHelper(page)
+  await canvas.waitForInit()
+  await canvas.setView({ panX: 0, panY: 0, zoom: 1 })
+  await canvas.selectTool('frame')
+  await canvas.drag(360, 110, 640, 410)
+  await canvas.selectTool('frame')
+  await canvas.drag(40, 90, 320, 390)
+  await canvas.selectTool('select')
+  await page.evaluate(() => window.openPencil?.test?.navigation?.waitForSettlement())
+  const start = await canvas.screenPositionOf({ x: 125, y: 165 })
+  await page.mouse.move(start.x, start.y)
+  await page.mouse.down()
+  try {
+    await page.mouse.move(start.x + 20, start.y + 60, { steps: 6 })
+    await canvas.waitForRender()
+    const selected = await page.evaluate(() => {
+      const node = window.openPencil?.getStore?.().getSelectedNodes()[0]
+      return node && { x: node.x, y: node.y }
+    })
+    expect(selected).toEqual({ x: 60, y: 150 })
+    expect(await canvas.screenshotCanvasRegion(680, 480)).toMatchSnapshot('held-frame-drag.png')
+  } finally {
+    await page.mouse.up()
+  }
+  canvas.assertNoErrors()
+})
+
 test('zoom fallback does not resurrect a picture from before creation', async ({ page }) => {
   await page.goto('/?test&no-rulers&navigation-benchmark')
   const canvas = new CanvasHelper(page)

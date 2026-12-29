@@ -1,7 +1,8 @@
 import { useEventListener } from '@vueuse/core'
-import { computed, type Ref } from 'vue'
+import { computed, onScopeDispose, type Ref } from 'vue'
 
 import type { Editor } from '@open-pencil/core'
+import { emitNavigationTrace } from '@open-pencil/core/profiler'
 
 import { createRafScheduler } from '#vue/shared/input/raf-scheduler'
 import { PINCH_SCALE_EXPONENT } from '#vue/shared/input/wheel'
@@ -15,7 +16,8 @@ import { PINCH_SCALE_EXPONENT } from '#vue/shared/input/wheel'
 export function setupSafariGestureZoom(
   canvasRef: Ref<HTMLCanvasElement | null>,
   editor: Editor,
-  zoomSpeed: () => number = () => 1
+  zoomSpeed: () => number,
+  trackZoom: () => void
 ) {
   const surface = computed(() => canvasRef.value?.parentElement ?? null)
   let gestureStartZoom = 1
@@ -23,6 +25,7 @@ export function setupSafariGestureZoom(
 
   function flushGesture() {
     if (!pendingGesture) return
+    emitNavigationTrace('gesture:flush')
     editor.setHoveredNode(null)
     const { scale, sx, sy } = pendingGesture
     pendingGesture = null
@@ -34,6 +37,7 @@ export function setupSafariGestureZoom(
   }
 
   const gestureScheduler = createRafScheduler(flushGesture)
+  onScopeDispose(gestureScheduler.cancel)
 
   useEventListener(
     surface,
@@ -52,6 +56,8 @@ export function setupSafariGestureZoom(
       const ge = e as GestureEvent
       const canvas = canvasRef.value
       if (!canvas) return
+      emitNavigationTrace('gesture:change')
+      trackZoom()
       const rect = canvas.getBoundingClientRect()
       pendingGesture = {
         scale: ge.scale,
@@ -67,6 +73,8 @@ export function setupSafariGestureZoom(
     'gestureend' as keyof HTMLElementEventMap,
     (e: Event) => {
       e.preventDefault()
+      gestureScheduler.cancel()
+      flushGesture()
     },
     { passive: false }
   )

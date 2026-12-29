@@ -249,14 +249,19 @@ export function mapArcData(data?: Partial<ArcData>): ArcData | null {
   }
 }
 
+/** Saved sizes and translations must be finite before they enter the page's spatial index. */
+function finiteCoordinate(value: number): number {
+  return Number.isFinite(value) ? value : 0
+}
+
 export function convertFigmaTransformProps(
   nc: NodeChange
 ): Pick<SceneNode, 'x' | 'y' | 'width' | 'height' | 'rotation' | 'flipX' | 'flipY'> {
-  const width = nc.size?.x ?? 100
-  const height = nc.size?.y ?? 100
+  const width = finiteCoordinate(nc.size?.x ?? 100)
+  const height = finiteCoordinate(nc.size?.y ?? 100)
 
-  let x = nc.transform?.m02 ?? 0
-  let y = nc.transform?.m12 ?? 0
+  let x = finiteCoordinate(nc.transform?.m02 ?? 0)
+  let y = finiteCoordinate(nc.transform?.m12 ?? 0)
   let rotation = 0
   let flipX = false
   const type = mapNodeType(nc.type)
@@ -264,8 +269,10 @@ export function convertFigmaTransformProps(
   if (nc.transform && type !== 'DOCUMENT' && type !== 'VARIABLE') {
     const t = nc.transform
     const det = t.m00 * t.m11 - t.m01 * t.m10
-    if (det < 0) flipX = true
-    rotation = Math.atan2(t.m10, flipX ? t.m11 : t.m00) * (180 / Math.PI)
+    if (Number.isFinite(det)) {
+      flipX = det < 0
+      rotation = Math.atan2(t.m10, flipX ? t.m11 : t.m00) * (180 / Math.PI)
+    }
 
     // Reflected rotations need their angle read from the second row; treating them as ordinary
     // rotations reverses connector instances by 180°. The Scene Graph's placement at the origin,
@@ -280,8 +287,8 @@ export function convertFigmaTransformProps(
       flipX,
       flipY: false
     })
-    x = t.m02 - placed[2]
-    y = t.m12 - placed[5]
+    x -= placed[2]
+    y -= placed[5]
   }
 
   return { x, y, width, height, rotation, flipX, flipY: false }

@@ -54,8 +54,8 @@ test('preserves source publication identity across FIG save and reopen', async (
     const writes: Uint8Array<ArrayBuffer>[] = []
     window.showSaveFilePicker = async () =>
       ({
-        name: 'source.fig',
-        getFile: async () => new File([], 'source.fig'),
+        name: 'source.openpencil',
+        getFile: async () => new File([], 'source.openpencil', { lastModified: 1 }),
         // A save pipes the archive into the writable a chunk at a time.
         createWritable: async () =>
           new WritableStream<Uint8Array>({
@@ -72,8 +72,10 @@ test('preserves source publication identity across FIG save and reopen', async (
   expect(saved.length).toBeGreaterThan(0)
 
   await page.evaluate((bytes) => {
-    const file = new File([new Uint8Array(bytes)], 'source.fig')
-    window.showOpenFilePicker = async () => [{ getFile: async () => file } as FileSystemFileHandle]
+    const file = new File([new Uint8Array(bytes)], 'source.openpencil')
+    window.showOpenFilePicker = async () => [
+      { name: file.name, getFile: async () => file } as FileSystemFileHandle
+    ]
   }, saved)
   await page.keyboard.press('ControlOrMeta+KeyO')
   await expect
@@ -222,8 +224,8 @@ test('publishes, consumes, saves, and reopens a multidimensional library instanc
     const writes: Uint8Array<ArrayBuffer>[] = []
     window.showSaveFilePicker = async () =>
       ({
-        name: 'consumer.fig',
-        getFile: async () => new File([], 'consumer.fig'),
+        name: 'consumer.openpencil',
+        getFile: async () => new File([], 'consumer.openpencil', { lastModified: 1 }),
         // A save pipes the archive into the writable a chunk at a time.
         createWritable: async () =>
           new WritableStream<Uint8Array>({
@@ -240,7 +242,7 @@ test('publishes, consumes, saves, and reopens a multidimensional library instanc
   expect(saved.length).toBeGreaterThan(0)
 
   await page.evaluate(async (bytes) => {
-    const file = new File([new Uint8Array(bytes)], 'consumer.fig')
+    const file = new File([new Uint8Array(bytes)], 'consumer.openpencil')
     const originalFetch = window.fetch
     // The page's `fetch` has no Bun namespace properties, so the stub is asserted, not widened.
     window.fetch = (async (...args) => {
@@ -248,7 +250,9 @@ test('publishes, consumes, saves, and reopens a multidimensional library instanc
       if (url.includes('library')) throw new Error('offline')
       return originalFetch(...args)
     }) as typeof window.fetch
-    window.showOpenFilePicker = async () => [{ getFile: async () => file } as FileSystemFileHandle]
+    window.showOpenFilePicker = async () => [
+      { name: file.name, getFile: async () => file } as FileSystemFileHandle
+    ]
   }, saved)
   await page.keyboard.press('ControlOrMeta+KeyO')
 

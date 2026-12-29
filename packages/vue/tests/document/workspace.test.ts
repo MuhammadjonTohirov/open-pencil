@@ -132,6 +132,31 @@ describe('useDocumentWorkspace', () => {
     mounted.unmount()
   })
 
+  test('retries a missing thumbnail after a save and when its source finishes drawing it', async () => {
+    const refresh = vi
+      .fn<() => Promise<DocumentWorkspaceItem[]>>()
+      .mockResolvedValueOnce([{ id: 'one', name: 'One', updatedAt: 'first' }])
+      .mockResolvedValueOnce([{ id: 'one', name: 'One', updatedAt: 'saved' }])
+    const pending = deferred<Uint8Array | null>()
+    const loadPreview = vi
+      .fn<() => Promise<Uint8Array | null>>()
+      .mockResolvedValueOnce(null)
+      .mockImplementationOnce(() => pending.promise)
+      .mockResolvedValueOnce(new Uint8Array([1]))
+    const mounted = mountWorkspace({ refresh, loadPreview })
+    await flushTasks()
+    mounted.workspace.loadPreview('one')
+    await flushTasks()
+    await mounted.workspace.refresh()
+    expect(loadPreview).toHaveBeenCalledTimes(2)
+    mounted.workspace.reloadPreview('one')
+    pending.resolve(null)
+    await flushTasks()
+    expect(loadPreview).toHaveBeenCalledTimes(3)
+    expect(mounted.workspace.previewURL('one')).toBeTruthy()
+    mounted.unmount()
+  })
+
   test('surfaces preview failures to consumers', async () => {
     const failure = new Error('preview failed')
     const onPreviewError = vi.fn()

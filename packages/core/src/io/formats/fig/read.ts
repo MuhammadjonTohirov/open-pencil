@@ -92,8 +92,11 @@ export async function parseFigFileViaWorker(
           }
           registerReaderRecovery(graph, bytes, checkpoint)
           // The worker writes the archive back; without it the main thread does, from its copy.
-          const archive = workerFigArchive(channel.port1, worker, () =>
-            localFigArchive(bytes, () => archiveInfo)
+          const archive = workerFigArchive(
+            channel.port1,
+            worker,
+            () => localFigArchive(bytes, () => archiveInfo),
+            archiveInfo
           )
           registerFigPopulationWorker(graph, worker, channel.port1, () => archive.dropWorker())
           registerFigArchive(graph, archive)

@@ -58,6 +58,7 @@ describe('close_document and save_document never prompt', () => {
       __TAURI_INTERNALS__: {
         invoke: async (cmd: string, args?: { path?: string }) => {
           commands.push(cmd)
+          if (cmd === 'allow_save_partial') return `${args?.path ?? ''}.00000000.saving`
           if (cmd !== 'plugin:path|dirname') return null
           const path = args?.path ?? ''
           const slash = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'))
@@ -72,22 +73,22 @@ describe('close_document and save_document never prompt', () => {
     return commands.filter((cmd) => cmd === 'plugin:fs|mkdir' || cmd === 'plugin:fs|write_file')
   }
 
-  test('a native save to a non-.fig path does not create a directory or write the file', async () => {
+  test('a native save to an unsupported path does not create a directory or write the file', async () => {
     const commands = recordNativeFs()
     const tab = dirtyTab()
     await expect(
       request('save_document', { document_id: tab.id, path: '/tmp/nested/never-written.pen' })
-    ).rejects.toThrow('"/tmp/nested/never-written.fig"')
+    ).rejects.toThrow('"/tmp/nested/never-written.openpencil"')
     expect(fsWrites(commands)).toEqual([])
     expect(tab.store.getDocumentFilePath()).toBeNull()
     expect(tab.store.hasUnsavedChanges()).toBe(true)
   })
 
-  test('a native save to a .fig path creates the directory and writes the file', async () => {
+  test('a native save to a .fig path writes the file after the native grant', async () => {
     const commands = recordNativeFs()
     const tab = dirtyTab()
     await request('save_document', { document_id: tab.id, path: '/tmp/nested/saved.fig' })
-    expect(fsWrites(commands)).toEqual(['plugin:fs|mkdir', 'plugin:fs|write_file'])
+    expect(fsWrites(commands)).toEqual(['plugin:fs|write_file'])
     expect(tab.store.hasUnsavedChanges()).toBe(false)
   })
 
@@ -95,9 +96,9 @@ describe('close_document and save_document never prompt', () => {
     const commands = recordNativeFs()
     const tab = dirtyTab()
     tab.store.setPlannedFilePath('/tmp/notes.pen')
-    expect(tab.store.hasWritableSource()).toBe(true)
+    expect(tab.store.hasWritableSource()).toBe(false)
     await expect(request('save_document', { document_id: tab.id })).rejects.toThrow(
-      '"/tmp/notes.fig"'
+      '"/tmp/notes.openpencil"'
     )
     expect(fsWrites(commands)).toEqual([])
     expect(tab.store.getDocumentFilePath()).toBe('/tmp/notes.pen')
@@ -110,20 +111,20 @@ describe('close_document and save_document never prompt', () => {
     tab.store.setPlannedFilePath('/tmp/notes')
     await expect(
       request('close_document', { document_id: tab.id, unsaved: 'save' })
-    ).rejects.toThrow('"/tmp/notes.fig"')
+    ).rejects.toThrow('"/tmp/notes.openpencil"')
     expect(fsWrites(commands)).toEqual([])
     expect(getTabById(tab.id)).toBeDefined()
     expect(tab.store.hasUnsavedChanges()).toBe(true)
   })
 
-  test('saving a document opened from a .pen file names the .fig beside it', async () => {
+  test('saving a document opened from a .pen file names the native file beside it', async () => {
     const commands = recordNativeFs()
     const tab = createTab()
     tab.store.setDocumentSource('notes.pen', 'pen', undefined, '/tmp/designs/notes.pen')
     tab.store.createShape('RECTANGLE', 0, 0, 10, 10)
     expect(tab.store.hasWritableSource()).toBe(false)
     await expect(request('save_document', { document_id: tab.id })).rejects.toThrow(
-      '"/tmp/designs/notes.fig"'
+      '"/tmp/designs/notes.openpencil"'
     )
     expect(fsWrites(commands)).toEqual([])
     await request('save_document', { document_id: tab.id, path: '/tmp/designs/notes.fig' })
@@ -149,7 +150,7 @@ describe('close_document and save_document never prompt', () => {
   test('saving over a .pen browser handle does not open it for writing', async () => {
     const { tab, opened } = tabWithHandle('notes.pen')
     expect(tab.store.getDocumentFilePath()).toBeNull()
-    expect(tab.store.hasWritableSource()).toBe(true)
+    expect(tab.store.hasWritableSource()).toBe(false)
     await expect(request('save_document', { document_id: tab.id })).rejects.toThrow()
     expect(opened.count).toBe(0)
     expect(tab.store.hasUnsavedChanges()).toBe(true)
@@ -165,75 +166,25 @@ describe('close_document and save_document never prompt', () => {
     expect(tab.store.hasUnsavedChanges()).toBe(true)
   })
 
-  test('saving over a .fig browser handle still writes', async () => {
+  test('saving an imported .fig requires a native destination', async () => {
     const { tab, opened } = tabWithHandle('notes.fig')
-    await request('save_document', { document_id: tab.id })
-    expect(opened.count).toBe(1)
-    expect(tab.store.hasUnsavedChanges()).toBe(false)
-  })
-
-  /** Save As installs this handle, then the first open fails and later opens write. */
-  function pickedHandle(name: string) {
-    const calls = { createWritable: 0, written: 0 }
-    let fail = true
-    const handle = asDouble<FileSystemFileHandle>({
-      kind: 'file',
-      name,
-      getFile: async () => asDouble<File>({ lastModified: 0 }),
-      createWritable: async () => {
-        calls.createWritable += 1
-        if (fail) {
-          fail = false
-          throw new Error('disk full')
-        }
-        return asDouble<FileSystemWritableFileStream>(
-          new WritableStream<Uint8Array>({
-            close: () => {
-              calls.written += 1
-            }
-          })
-        )
-      }
-    })
-    return { handle, calls }
-  }
-
-  async function failSaveAs(tab: ReturnType<typeof createTab>, name: string) {
-    const picked = pickedHandle(name)
-    vi.spyOn(saveTargets, 'chooseBrowserFigSaveHandle').mockResolvedValue(picked.handle)
-    await expect(tab.store.saveFigFileAs()).rejects.toThrow()
-    return picked
-  }
-
-  test('a failed Save As to .fig is what the next save writes', async () => {
-    const imported = asDouble<FileSystemFileHandle>({
-      kind: 'file',
-      name: 'notes.pen',
-      getFile: async () => asDouble<File>({ lastModified: 0 })
-    })
-    const tab = createTab()
-    tab.store.setDocumentSource('notes.pen', 'pen', imported)
-    tab.store.createShape('RECTANGLE', 0, 0, 10, 10)
-    const picked = await failSaveAs(tab, 'copy.fig')
-    expect(tab.store.getSourceIdentity().handle?.name).toBe('notes.pen')
-    await request('save_document', { document_id: tab.id })
-    expect(picked.calls).toEqual({ createWritable: 2, written: 1 })
-    expect(tab.store.hasUnsavedChanges()).toBe(false)
-  })
-
-  test('a failed Save As to .pen is not written by the next save', async () => {
-    const imported = asDouble<FileSystemFileHandle>({
-      kind: 'file',
-      name: 'notes.fig',
-      getFile: async () => asDouble<File>({ lastModified: 0 })
-    })
-    const tab = createTab()
-    tab.store.setDocumentSource('notes.fig', 'fig', imported)
-    tab.store.createShape('RECTANGLE', 0, 0, 10, 10)
-    const picked = await failSaveAs(tab, 'notes.pen')
-    expect(tab.store.getSourceIdentity().handle?.name).toBe('notes.fig')
-    await expect(request('save_document', { document_id: tab.id })).rejects.toThrow()
-    expect(picked.calls).toEqual({ createWritable: 1, written: 0 })
+    await expect(request('save_document', { document_id: tab.id })).rejects.toThrow(
+      'notes.openpencil'
+    )
+    expect(opened.count).toBe(0)
     expect(tab.store.hasUnsavedChanges()).toBe(true)
+  })
+
+  test('a cancelled native Save As keeps the imported document and its unsaved edits', async () => {
+    const { tab, opened } = tabWithHandle('notes.fig')
+    const pick = vi.spyOn(saveTargets, 'chooseNativeTarget').mockResolvedValue(undefined)
+    try {
+      expect(await tab.store.saveFigFileAs()).toBe(false)
+      expect(tab.store.getSourceIdentity().handle?.name).toBe('notes.fig')
+      expect(tab.store.hasUnsavedChanges()).toBe(true)
+      expect(opened.count).toBe(0)
+    } finally {
+      pick.mockRestore()
+    }
   })
 })

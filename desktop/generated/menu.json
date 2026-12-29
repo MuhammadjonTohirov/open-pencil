@@ -50,6 +50,11 @@
         "feature": "document"
       },
       {
+        "id": "export-document-fig",
+        "label": "Export Document to Figma…",
+        "feature": "document"
+      },
+      {
         "id": "save-to",
         "label": "Save To…",
         "feature": "document"

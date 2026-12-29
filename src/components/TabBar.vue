@@ -6,7 +6,9 @@ import { computed, useTemplateRef, watch } from 'vue'
 import { useI18n } from '@open-pencil/vue/i18n'
 
 import { animationsEnabled } from '@/app/shell/motion'
-import { openNewFileTab, useTabsStore } from '@/app/tabs'
+import { agentActivity } from '@/app/ai/chat/activity'
+import { getTabsSnapshot, openNewFileTab, useTabsStore } from '@/app/tabs'
+import AgentTabIndicator from '@/components/chat/tab/AgentTabIndicator.vue'
 import { DOCUMENT_KIND_ICONS } from '@/components/document/kinds'
 import PreparationIndicator from '@/components/preparation/tab/PreparationIndicator.vue'
 import { useScrollOverflow } from '@/components/ui/list/useScrollOverflow'
@@ -16,6 +18,15 @@ import tabBarTheme from '@/theme/tabs/bar'
 const { files } = useI18n()
 
 const { tabs, activeTabId, switchTab, closeTab } = useTabsStore()
+
+/** The tabs, each with what its document's agent has to show on it. */
+const tabRows = computed(() => {
+  const stores = new Map(getTabsSnapshot().map((tab) => [tab.id, tab.store]))
+  return tabs.value.map((tab) => {
+    const store = tab.isHome || tab.isNewFile ? undefined : stores.get(tab.id)
+    return { ...tab, agent: store ? agentActivity(store) : null }
+  })
+})
 const tabBarStyles = tv(tabBarTheme)
 const baseStyles = tabBarStyles()
 
@@ -83,7 +94,7 @@ function onClose(e: MouseEvent, tabId: string) {
     >
       <TabsList :class="baseStyles.list()">
         <div
-          v-for="tab in tabs"
+          v-for="tab in tabRows"
           :key="tab.id"
           data-slot="tab-item"
           :data-active="tab.isActive || undefined"
@@ -100,6 +111,7 @@ function onClose(e: MouseEvent, tabId: string) {
           >
             <icon-lucide-house v-if="tab.isHome" :class="baseStyles.icon()" />
             <PreparationIndicator v-else-if="tab.isPreparing" :progress="tab.preparationProgress" />
+            <AgentTabIndicator v-else-if="tab.agent" :activity="tab.agent" :kind="tab.fileKind" />
             <component
               :is="DOCUMENT_KIND_ICONS[tab.fileKind]"
               v-else-if="tab.fileKind"

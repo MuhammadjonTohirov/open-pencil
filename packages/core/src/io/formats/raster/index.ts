@@ -6,6 +6,7 @@ export {
   oversizedRaster,
   rasterSize,
   renderNodesToImage,
+  renderDocumentCover,
   renderThumbnail,
   thumbnailFrame,
   type RasterExportFormat,

@@ -2,6 +2,8 @@ import { readFile as tauriRead } from '@tauri-apps/plugin-fs'
 
 import { parseFigFile, readFigFile } from '@open-pencil/core/io/formats/fig'
 
+import { isOpenPencilName } from '@/app/document/io/names'
+import { readNativeDocument } from '@/app/document/io/openpencil'
 import { isTauri } from '@/app/tauri/env'
 
 export type ReloadSourceOptions = {
@@ -21,12 +23,15 @@ export async function readReloadSource({ filePath, fileHandle, signal }: ReloadS
       bytes.buffer instanceof ArrayBuffer && bytes.byteLength === bytes.buffer.byteLength
         ? bytes.buffer
         : bytes.slice().buffer
+    if (isOpenPencilName(filePath))
+      return readNativeDocument(new File([buffer], filePath), filePath, signal)
     return parseFigFile(buffer, { populate: 'first-page', signal })
   }
 
   if (fileHandle) {
     const file = await fileHandle.getFile()
     signal?.throwIfAborted()
+    if (isOpenPencilName(file.name)) return readNativeDocument(file, fileHandle, signal)
     return readFigFile(file, { populate: 'first-page', signal })
   }
 

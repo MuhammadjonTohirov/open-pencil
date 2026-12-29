@@ -4,7 +4,11 @@ export { GPUTimer } from './gpu-timer'
 export { DrawCallCounter } from './draw-call-counter'
 export { PhaseTimer } from './phase-timer'
 export { HudRenderer } from './hud-renderer'
-export { emitNavigationTrace, subscribeNavigationTrace } from './navigation-trace'
+export {
+  emitNavigationTrace,
+  navigationTraceEnabled,
+  subscribeNavigationTrace
+} from './navigation-trace'
 export type {
   NavigationTraceEvent,
   NavigationTraceEventName,

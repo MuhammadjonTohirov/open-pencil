@@ -1,7 +1,8 @@
 import { lstat, remove, rename, writeFile as tauriWrite } from '@tauri-apps/plugin-fs'
 
 import { createMutex } from '@open-pencil/std/async'
-import { randomHex } from '@open-pencil/std/random'
+import { invoke } from '@tauri-apps/api/core'
+import * as v from 'valibot'
 
 import { describeDiagnosticError, recordDocumentFailure } from '@/app/diagnostics'
 import { storageLocationOf } from '@/app/integrations/storage/location'
@@ -69,12 +70,15 @@ async function writeTauriFile(path: string, stream: ReadableStream<Uint8Array>):
  * keeps pointing at its target, as a save always did.
  * @returns whether the file was replaced rather than written in place.
  */
-async function saveTauriFile(path: string, stream: ReadableStream<Uint8Array>): Promise<boolean> {
+export async function saveTauriFile(
+  path: string,
+  stream: ReadableStream<Uint8Array>
+): Promise<boolean> {
   if ((await lstat(path).catch(() => null))?.isSymlink) {
     await writeTauriFile(path, stream)
     return false
   }
-  const partial = `${path}.${randomHex(8)}.saving`
+  const partial = v.parse(v.string(), await invoke<unknown>('allow_save_partial', { path }))
   try {
     await writeTauriFile(partial, stream)
     await rename(partial, path)

@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { AUTOMATION_HTTP_PORT } from '@open-pencil/core/constants'
+import { computed,ref,watch } from 'vue'
 
 import {
   useAIMessages,
@@ -11,6 +12,7 @@ import {
 import { useMCPServerSetup } from '@/app/ai/agents/setup/use'
 import { restartFixesMCPFailure } from '@/app/automation/mcp/failure'
 import {
+  mcpPort, MCP_PORT_RANGE,isMCPPort,
   mcpAuthenticationEnabled,
   mcpRootDirectory,
   mcpSelectionOnly
@@ -19,6 +21,7 @@ import { localMCPAvailable, mcpRuntime } from '@/app/automation/mcp/runtime'
 import { useMCPSettings } from '@/app/automation/mcp/settings/use'
 import { needsMCPInstall } from '@/app/automation/mcp/setup-prompt'
 import { openToolAccessSettings, toolAccessCounts } from '@/app/automation/tool-access/settings/use'
+import { canRunHostProcesses } from '@/app/tauri/capabilities'
 import { isTauri } from '@/app/tauri/env'
 import SettingsGroup from '@/components/settings/layout/SettingsGroup.vue'
 import SettingsLink from '@/components/settings/layout/SettingsLink.vue'
@@ -28,6 +31,7 @@ import AppButton from '@/components/ui/button/AppButton.vue'
 import AppAlert from '@/components/ui/feedback/AppAlert.vue'
 import AppStatus from '@/components/ui/feedback/AppStatus.vue'
 import AppCopyField from '@/components/ui/input/AppCopyField.vue'
+import AppInput from '@/components/ui/input/AppInput.vue'
 import AppSwitch from '@/components/ui/toggle/AppSwitch.vue'
 import { DESKTOP_DOWNLOAD_URL, MCP_SERVER_DOCS_URL } from '@/constants'
 
@@ -65,6 +69,13 @@ const statusTone = computed(
     )[mcpRuntime.status]
 )
 const { restart, chooseRootDirectory } = useMCPSettings()
+// Typed freely, kept only once it is a port the desktop app takes.
+const portDraft = ref<string | number>(mcpPort.value)
+watch(mcpPort, (port) => (portDraft.value = port))
+const portValid = computed(() => isMCPPort(Number(portDraft.value)))
+function commitPort() {
+  if (portValid.value) mcpPort.value = Number(portDraft.value)
+}
 // Checked only while the failure is one an install fixes.
 const serverSetup = useMCPServerSetup(() =>
   Boolean(mcpRuntime.failure && needsMCPInstall(mcpRuntime.failure))
@@ -135,6 +146,26 @@ const serverSetup = useMCPServerSetup(() =>
             v-model="mcpSelectionOnly"
             :label="automation.selectionScope"
             data-test-id="settings-mcp-selection-scope"
+          />
+        </SettingsRow>
+        <SettingsRow
+          v-if="canRunHostProcesses()"
+          :label="automation.port"
+          :description="automation.portDescription"
+          :modified="mcpPort !== AUTOMATION_HTTP_PORT"
+          @reset="mcpPort = AUTOMATION_HTTP_PORT"
+        >
+          <AppInput
+            v-model="portDraft"
+            type="number"
+            class="w-24"
+            :min="MCP_PORT_RANGE.min"
+            :max="MCP_PORT_RANGE.max"
+            :step="1"
+            :aria-label="automation.port"
+            :state="portValid ? 'idle' : 'invalid'"
+            data-test-id="settings-mcp-port"
+            @change="commitPort"
           />
         </SettingsRow>
         <SettingsRow :label="automation.rootDirectory">

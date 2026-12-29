@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test'
 
+import { worldToScreen } from '@open-pencil/core/geometry'
 import { expectDefined } from '@open-pencil/test-support/assert'
 
 import { expect, test } from '#tests/e2e/fixtures'
@@ -53,7 +54,17 @@ async function sceneVersion(page: Page) {
 
 async function crop(page: Page) {
   const box = expectDefined(await page.getByTestId('canvas-element').boundingBox(), 'canvas bounds')
-  return page.screenshot({ clip: { x: box.x + 24, y: box.y + 24, width: 360, height: 200 } })
+  // The font-status banner resizes and pans the canvas. Sample the same part of the frame.
+  const view = await page.evaluate(() => {
+    const store = window.openPencil?.getStore?.()
+    if (!store) throw new Error('Editor unavailable')
+    const { panX, panY, zoom } = store.state
+    return { panX, panY, zoom }
+  })
+  const point = worldToScreen(view, { x: 24, y: 48 })
+  return page.screenshot({
+    clip: { x: box.x + point.x, y: box.y + point.y, width: 360, height: 144 }
+  })
 }
 
 async function directReference(page: Page) {
